@@ -24,6 +24,8 @@ OTHER_IP = "192.0.2.11"
 
 class LinkroomTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        # Debug-mode asyncio flags any step over 0.1 s, which a cold first setup can exceed.
+        asyncio.get_running_loop().slow_callback_duration = 1
         self.stack = AsyncExitStack()
         self.addAsyncCleanup(self.stack.aclose)
         directory = self.stack.enter_context(tempfile.TemporaryDirectory())
