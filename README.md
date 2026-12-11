@@ -27,6 +27,7 @@ The 4-minute 23-second recording shows the dashboard and API, the quota countdow
 
 - [What the brief asked for](#what-the-brief-asked-for)
 - [Quick start](#quick-start)
+- [Dashboard](#dashboard)
 - [Architecture](#architecture)
 - [Request workflows](#request-workflows)
 - [Spam protection](#spam-protection)
@@ -99,6 +100,18 @@ It creates a custom link, rejects a duplicate and a self-link, opens the link, t
 
 > [!NOTE]
 > On Windows, `localhost` resolves to IPv6 `::1` first. The app listens on IPv4 only, so Python and PowerShell wait about 2 seconds per request before falling back. Browsers and `curl` switch over immediately. Use `127.0.0.1` in scripts.
+
+## Dashboard
+
+<p align="center">
+  <img src="docs/images/dashboard.png" width="860" alt="Linkroom dashboard: the create-link form on the left, and insights for winter-sale on the right with 65 total clicks, a seven-day bar chart and the latest opens">
+</p>
+
+- **Create** a link from a destination URL and an optional custom code. **Copy** puts the short link on the clipboard, and **Open** follows it in a new tab.
+- **Refresh stats** reloads the total, the last open, the seven-day chart and the ten latest opens. All times are UTC.
+- **Look up** any code under *Link insights*. The page address keeps `?code=…`, so a lookup can be bookmarked or shared.
+- When the creation limit is reached, the button counts down the seconds the server sent back, and existing links keep working.
+- If `TEAM_API_KEY` is set, the dashboard asks for the key before showing insights.
 
 ## Architecture
 
@@ -513,7 +526,7 @@ linkroom-campaign-links/
 │   └── browser_flow.py    # optional Playwright dashboard test
 ├── scripts/demo.py        # repeatable live walkthrough and persistence receipts
 ├── deploy/k8s/            # Namespace, Deployment, Service, PVC, Kustomization
-├── docs/                  # architecture deep dive and deployment guide
+├── docs/                  # architecture deep dive, deployment guide, screenshot
 ├── .github/workflows/     # CI: tests, browser, Docker and kind
 ├── Dockerfile
 └── compose.yaml
