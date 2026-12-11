@@ -25,6 +25,13 @@ CREATE TABLE IF NOT EXISTS creation_events (
 CREATE INDEX IF NOT EXISTS creations_by_ip_time
     ON creation_events(client_ip, created_us DESC);
 CREATE INDEX IF NOT EXISTS creations_by_expiry ON creation_events(created_us);
+CREATE TABLE IF NOT EXISTS creation_attempts (
+    client_ip TEXT NOT NULL,
+    created_us INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS attempts_by_ip_time
+    ON creation_attempts(client_ip, created_us DESC);
+CREATE INDEX IF NOT EXISTS attempts_by_expiry ON creation_attempts(created_us);
 """
 
 

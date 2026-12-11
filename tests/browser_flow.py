@@ -80,6 +80,7 @@ def exercise(browser, origin: str, landing: str, *, width: int, height: int):
         page.get_by_role("button", name="Create link").click()
         expect(page.locator("#create-button")).to_be_disabled()
         expect(page.locator("#create-button")).to_contain_text("Try again")
+        expect(page.locator("#create-message")).to_contain_text("Existing links keep working")
         with page.expect_popup() as popup:
             page.get_by_role("link", name="Open").click()
         popup.value.wait_for_url("**/winter?utm_source=browser")

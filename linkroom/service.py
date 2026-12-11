@@ -45,19 +45,29 @@ class LinkService:
         with transaction(self.database, write=True) as db:
             now = self.clock()  # Read the time after acquiring the writer lock.
             limiter.check_allowance(db, client_ip, now)
-            for _ in range(12):
-                code = custom_code or self.code_factory()
-                result = db.execute(
-                    """INSERT INTO links (code, destination, created_us) VALUES (?, ?, ?)
-                       ON CONFLICT(code) DO NOTHING""",
-                    (code, destination, now),
-                )
-                if result.rowcount:
-                    limiter.record_creation(db, client_ip, now)
-                    return {"code": code, "original_url": destination, "created_at": as_utc(now)}
-                if custom_code is not None:
-                    raise CodeTaken
-            raise CodeGenerationBusy
+            limiter.record(db, limiter.ATTEMPTS, client_ip, now)
+            code = self._insert(db, destination, custom_code, now)
+            if code is not None:
+                limiter.record(db, limiter.CREATIONS, client_ip, now)
+        # Raise only after the commit, so a rejected duplicate still counts as an attempt.
+        if code is None:
+            raise CodeTaken
+        return {"code": code, "original_url": destination, "created_at": as_utc(now)}
+
+    def _insert(self, db, destination: str, custom_code: str | None, now: int) -> str | None:
+        """Store the link and return its code, or None when the custom code is taken."""
+        for _ in range(12):
+            code = custom_code or self.code_factory()
+            result = db.execute(
+                """INSERT INTO links (code, destination, created_us) VALUES (?, ?, ?)
+                   ON CONFLICT(code) DO NOTHING""",
+                (code, destination, now),
+            )
+            if result.rowcount:
+                return code
+            if custom_code is not None:
+                return None
+        raise CodeGenerationBusy  # Rolls back: a server-side failure costs the client nothing.
 
     def open(self, code: str) -> str:
         """Record one visit and return the destination."""

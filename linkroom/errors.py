@@ -14,6 +14,8 @@ class CodeGenerationBusy(Exception):
 
 
 class CreationLimited(Exception):
-    def __init__(self, retry_after: int):
+    def __init__(self, retry_after: int, limit: str, reason: str):
         self.retry_after = retry_after
-        super().__init__(f"Try again in {retry_after} seconds.")
+        self.limit = limit
+        self.reason = reason
+        super().__init__(f"{reason} Try again in {retry_after} seconds.")

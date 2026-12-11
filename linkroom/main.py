@@ -28,8 +28,8 @@ TEAM_KEY = APIKeyHeader(
 )
 
 
-def problem(status: int, detail: str, *, wait: int | None = None) -> JSONResponse:
-    body = {"detail": detail}
+def problem(status: int, detail: str, *, wait: int | None = None, **fields) -> JSONResponse:
+    body = {"detail": detail, **fields}
     headers = dict(NO_STORE)
     if wait is not None:
         body["retry_after_seconds"] = wait
@@ -74,11 +74,7 @@ def create_app(
 
     @app.exception_handler(CreationLimited)
     async def limit_handler(request: Request, error: CreationLimited):
-        return problem(
-            429,
-            f"Creation limit reached. Try again in {error.retry_after} seconds.",
-            wait=error.retry_after,
-        )
+        return problem(429, str(error), wait=error.retry_after, limit=error.limit)
 
     @app.exception_handler(CodeGenerationBusy)
     async def generation_handler(request: Request, error: CodeGenerationBusy):
@@ -123,14 +119,14 @@ def create_app(
         responses={
             409: {"description": "Custom code already used"},
             422: {"description": "Invalid input, or a link back to this service"},
-            429: {"description": "Five creations in the last 60 seconds. See Retry-After."},
+            429: {"description": "Creation or attempt quota used up. See Retry-After."},
             503: {"description": "Temporary storage or code-allocation failure"},
         },
     )
     def create_link(payload: CreateLink, request: Request, response: Response):
         """Create a custom or generated code. Codes are case-insensitive and stored in lowercase.
 
-        Only committed creations consume quota.
+        Each client may create 5 links and make 30 attempts (including duplicates) per minute.
         """
         if request.client is None:
             return problem(503, "Client address unavailable.")

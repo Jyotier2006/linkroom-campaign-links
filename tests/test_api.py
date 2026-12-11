@@ -182,7 +182,9 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_limit_is_per_ip_and_creation_only(self):
         await self.full_quota()
-        self.assertEqual((await self.create()).status_code, 429)
+        denied = await self.create()
+        self.assertEqual(denied.status_code, 429)
+        self.assertEqual(denied.json()["limit"], "creations")
         self.assertEqual((await self.client.get("/r/link-0")).status_code, 302)
         self.assertEqual(
             (await self.client.get("/api/links/link-0/stats")).json()["total_clicks"], 1
@@ -215,8 +217,8 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             await self.create("rollback")
         with connect(self.settings.database) as db:
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM links").fetchone()[0], 0)
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM creation_events").fetchone()[0], 0)
+            for table in ("links", "creation_events", "creation_attempts"):
+                self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
 
     async def test_state_survives_a_new_application_instance(self):
         await self.full_quota()
@@ -312,3 +314,17 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(other_port.status_code, 201)
         self.assertEqual((await self.create(url="http://links.example/r/x")).status_code, 422)
         self.assertEqual((await self.create(url="https://links.example.org/")).status_code, 201)
+
+    async def test_failed_attempts_have_their_own_limit(self):
+        self.assertEqual((await self.create("taken")).status_code, 201)
+        for _ in range(29):
+            self.assertEqual((await self.create("taken")).status_code, 409)
+        denied = await self.create("taken")
+        self.assertEqual(denied.status_code, 429)
+        self.assertEqual(denied.json()["limit"], "attempts")
+        self.assertEqual(denied.headers["retry-after"], "60")
+        self.assertEqual((await self.client.get("/r/taken")).status_code, 302)
+        other = await self.client_for(self.app, OTHER_IP)
+        self.assertEqual((await self.create("taken", client=other)).status_code, 409)
+        self.now += WINDOW
+        self.assertEqual((await self.create("free")).status_code, 201)

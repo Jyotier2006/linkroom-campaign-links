@@ -80,7 +80,10 @@ byId("create-form").addEventListener("submit", async (event) => {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data)
     });
     if (response.status === 429) {
-      message("create-message", "Five links created in the last minute. Existing links are available.", true);
+      const reason = body.limit === "attempts"
+        ? "Too many attempts in the last minute."
+        : "Five links created in the last minute.";
+      message("create-message", reason + " Existing links keep working.", true);
       beginCooldown(Number(response.headers.get("Retry-After") || body.retry_after_seconds || 60));
     } else if (!response.ok) {
       message("create-message", apiError(body), true);

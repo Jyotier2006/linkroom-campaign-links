@@ -1,27 +1,57 @@
-"""Sliding-window policy. Call within the same write transaction as link insertion."""
+"""Sliding-window quotas in core Python and SQLite. Call inside the creation write transaction.
+
+Every quota stores one row per event, so "how many in the last 60 seconds" is an exact,
+indexed count rather than an estimate. Two quotas apply to each client:
+
+* CREATIONS: at most 5 links created per rolling minute. This is the brief's rule.
+* ATTEMPTS: at most 30 requests per rolling minute that reach the database, including
+  duplicates rejected with 409. Bots cannot hold the writer lock or probe for taken names.
+"""
 
 import sqlite3
+from dataclasses import dataclass
 
 from .errors import CreationLimited
 
 SECOND = 1_000_000
 WINDOW = 60 * SECOND
-CAPACITY = 5
 
 
-def check_allowance(db: sqlite3.Connection, client_ip: str, now: int) -> None:
-    # Keep an event exactly 60 seconds old outside the active window.
+@dataclass(frozen=True)
+class Quota:
+    name: str
+    table: str
+    capacity: int
+    reason: str
+
+
+CREATIONS = Quota("creations", "creation_events", 5, "Creation limit reached.")
+ATTEMPTS = Quota("attempts", "creation_attempts", 30, "Too many creation attempts.")
+QUOTAS = (CREATIONS, ATTEMPTS)
+
+
+def seconds_until_free(db: sqlite3.Connection, quota: Quota, client: str, now: int) -> int:
+    """Return 0 if the client has room, else whole seconds until its oldest event expires."""
+    # An event exactly 60 seconds old is already outside the window.
     events = db.execute(
-        """SELECT created_us FROM creation_events
-           WHERE client_ip = ? AND created_us > ?
-           ORDER BY created_us DESC LIMIT ?""",
-        (client_ip, now - WINDOW, CAPACITY),
+        f"""SELECT created_us FROM {quota.table}
+            WHERE client_ip = ? AND created_us > ?
+            ORDER BY created_us DESC LIMIT ?""",
+        (client, now - WINDOW, quota.capacity),
     ).fetchall()
-    if len(events) == CAPACITY:
-        remaining = events[-1]["created_us"] + WINDOW - now
-        raise CreationLimited((remaining + SECOND - 1) // SECOND)
+    if len(events) < quota.capacity:
+        return 0
+    remaining = events[-1]["created_us"] + WINDOW - now
+    return (remaining + SECOND - 1) // SECOND  # Round up, so retrying on time always works.
 
 
-def record_creation(db: sqlite3.Connection, client_ip: str, now: int) -> None:
-    db.execute("DELETE FROM creation_events WHERE created_us <= ?", (now - WINDOW,))
-    db.execute("INSERT INTO creation_events VALUES (?, ?)", (client_ip, now))
+def check_allowance(db: sqlite3.Connection, client: str, now: int) -> None:
+    waits = [(seconds_until_free(db, quota, client, now), quota) for quota in QUOTAS]
+    wait, quota = max(waits, key=lambda pair: pair[0])
+    if wait:
+        raise CreationLimited(wait, quota.name, quota.reason)
+
+
+def record(db: sqlite3.Connection, quota: Quota, client: str, now: int) -> None:
+    db.execute(f"DELETE FROM {quota.table} WHERE created_us <= ?", (now - WINDOW,))
+    db.execute(f"INSERT INTO {quota.table} (client_ip, created_us) VALUES (?, ?)", (client, now))
