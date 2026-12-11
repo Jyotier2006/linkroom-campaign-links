@@ -58,11 +58,11 @@ The 4-minute 23-second recording shows the dashboard and API, the quota countdow
 
 ## Quick start
 
-Choose one option. Each serves the dashboard at **http://localhost:8000** and interactive API docs at **http://localhost:8000/docs**.
+Pick one way to run it. Each serves the dashboard at **http://localhost:8000** and interactive API docs at **http://localhost:8000/docs**.
 
-<table>
-<tr><th>🐍 Python</th><th>🐳 Docker Compose</th><th>☸️ Kubernetes (kind)</th></tr>
-<tr valign="top"><td>
+### 🐍 Python 3.11+
+
+Windows PowerShell is shown here. macOS and Linux commands are under [Run with Python](#run-with-python).
 
 ```powershell
 py -3.12 -m venv .venv
@@ -70,30 +70,32 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn linkroom.main:app --port 8000 --no-proxy-headers
 ```
 
-</td><td>
+### 🐳 Docker Compose
 
 ```sh
 docker compose up --build -d --wait
 ```
 
-</td><td>
+### ☸️ Kubernetes (kind)
 
 ```sh
 docker build -t linkroom:local .
 kind create cluster --name linkroom
 kind load docker-image linkroom:local --name linkroom
 kubectl apply -k deploy/k8s
+kubectl -n linkroom rollout status deployment/linkroom
 kubectl -n linkroom port-forward svc/linkroom 8000:80
 ```
 
-</td></tr>
-</table>
+### Try it
 
-Then try the guided walkthrough against the running app:
+Run the whole API flow against the running app in under a minute:
 
 ```sh
 python scripts/demo.py --base-url http://127.0.0.1:8000
 ```
+
+It creates a custom link, rejects a duplicate and a self-link, opens the link, then keeps creating links until your IP reaches the five-per-minute limit and gets a `429`. If five links were already created in the last minute, it tells you how many seconds to wait. With the dependencies installed, `python scripts/demo.py` on its own runs the same steps against a temporary server instead.
 
 > [!NOTE]
 > On Windows, `localhost` resolves to IPv6 `::1` first. The app listens on IPv4 only, so Python and PowerShell wait about 2 seconds per request before falling back. Browsers and `curl` switch over immediately. Use `127.0.0.1` in scripts.
@@ -212,7 +214,11 @@ HTTP/1.1 429 Too Many Requests
 Retry-After: 15
 Cache-Control: no-store
 
-{"detail":"Creation limit reached. Try again in 15 seconds.","limit":"creations","retry_after_seconds":15}
+{
+  "detail": "Creation limit reached. Try again in 15 seconds.",
+  "limit": "creations",
+  "retry_after_seconds": 15
+}
 ```
 
 **Who counts as a client?** IPv4 clients are limited per address. IPv6 clients are limited per **/64 block**, because a single household or server normally owns a whole /64 and could otherwise rotate through billions of addresses. The app uses the TCP peer address and ignores `X-Forwarded-For` by default, so a client can't fake its identity with a header.
@@ -274,7 +280,8 @@ curl http://localhost:8000/api/links/winter-sale/stats
 
 ```powershell
 $body = @{ url = "https://example.org/?utm_source=email"; custom_code = "winter-sale" } | ConvertTo-Json
-Invoke-RestMethod -Method Post http://127.0.0.1:8000/api/links -ContentType "application/json" -Body $body
+Invoke-RestMethod -Method Post http://127.0.0.1:8000/api/links `
+    -ContentType "application/json" -Body $body
 
 curl.exe -i http://127.0.0.1:8000/r/winter-sale          # 302, counts one visit
 Invoke-RestMethod http://127.0.0.1:8000/api/links/winter-sale/stats
@@ -344,7 +351,7 @@ A new link has `total_clicks: 0`, `last_accessed_at: null`, an empty `recent_acc
 
 ## Run with Python
 
-Needs **Python 3.11 or newer** (tested on 3.11, 3.12 and 3.14).
+Needs **Python 3.11 or newer** (tested on 3.11, 3.12 and 3.14). On Windows, change `-3.12` to whichever version you have installed, for example `py -3.13`.
 
 **Windows PowerShell**
 
