@@ -8,6 +8,7 @@ indexed count rather than an estimate. Two quotas apply to each client:
   duplicates rejected with 409. Bots cannot hold the writer lock or probe for taken names.
 """
 
+import ipaddress
 import sqlite3
 from dataclasses import dataclass
 
@@ -28,6 +29,19 @@ class Quota:
 CREATIONS = Quota("creations", "creation_events", 5, "Creation limit reached.")
 ATTEMPTS = Quota("attempts", "creation_attempts", 30, "Too many creation attempts.")
 QUOTAS = (CREATIONS, ATTEMPTS)
+
+
+def client_key(address: str) -> str:
+    """Identify a client for quotas. IPv6 is grouped by /64, the block one subscriber gets."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address  # Not an IP, e.g. a test client name.
+    if ip.version == 4:
+        return str(ip)
+    if ip.ipv4_mapped:
+        return str(ip.ipv4_mapped)
+    return f"{ipaddress.IPv6Address(int(ip) >> 64 << 64)}/64"
 
 
 def seconds_until_free(db: sqlite3.Connection, quota: Quota, client: str, now: int) -> int:

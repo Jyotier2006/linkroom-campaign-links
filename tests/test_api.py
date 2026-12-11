@@ -12,7 +12,7 @@ from unittest.mock import patch
 import httpx
 from linkroom.config import Settings
 from linkroom.database import connect
-from linkroom.limiter import SECOND, WINDOW
+from linkroom.limiter import SECOND, WINDOW, client_key
 from linkroom.main import create_app
 from linkroom.service import MICROS_PER_DAY
 
@@ -328,3 +328,18 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.create("taken", client=other)).status_code, 409)
         self.now += WINDOW
         self.assertEqual((await self.create("free")).status_code, 201)
+
+    async def test_ipv6_clients_share_a_64_block(self):
+        first = await self.client_for(self.app, "2001:db8::1")
+        for i in range(5):
+            self.assertEqual((await self.create(f"v6-{i}", client=first)).status_code, 201)
+        neighbour = await self.client_for(self.app, "2001:db8::ffff:1")
+        self.assertEqual((await self.create(client=neighbour)).status_code, 429)
+        elsewhere = await self.client_for(self.app, "2001:db8:0:1::1")
+        self.assertEqual((await self.create(client=elsewhere)).status_code, 201)
+
+    def test_client_keys(self):
+        self.assertEqual(client_key("192.0.2.1"), "192.0.2.1")
+        self.assertEqual(client_key("::ffff:192.0.2.1"), "192.0.2.1")
+        self.assertEqual(client_key("2001:db8::abcd:1"), "2001:db8::/64")
+        self.assertEqual(client_key("testclient"), "testclient")

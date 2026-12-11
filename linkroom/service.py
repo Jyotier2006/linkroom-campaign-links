@@ -42,13 +42,14 @@ class LinkService:
         self.code_factory = code_factory
 
     def create(self, destination: str, custom_code: str | None, client_ip: str) -> dict:
+        client = limiter.client_key(client_ip)
         with transaction(self.database, write=True) as db:
             now = self.clock()  # Read the time after acquiring the writer lock.
-            limiter.check_allowance(db, client_ip, now)
-            limiter.record(db, limiter.ATTEMPTS, client_ip, now)
+            limiter.check_allowance(db, client, now)
+            limiter.record(db, limiter.ATTEMPTS, client, now)
             code = self._insert(db, destination, custom_code, now)
             if code is not None:
-                limiter.record(db, limiter.CREATIONS, client_ip, now)
+                limiter.record(db, limiter.CREATIONS, client, now)
         # Raise only after the commit, so a rejected duplicate still counts as an attempt.
         if code is None:
             raise CodeTaken
