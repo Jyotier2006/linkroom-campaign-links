@@ -1,0 +1,1 @@
+"""Linkroom campaign link service."""

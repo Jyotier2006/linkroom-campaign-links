@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f6f0">
+  <title>Linkroom · Campaign links</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <header class="masthead shell">
+    <a class="brand" href="/" aria-label="Linkroom home"><img src="/assets/mark.svg" alt="">Linkroom</a>
+    <a class="docs" href="/docs" target="_blank" rel="noopener">API docs <span aria-hidden="true">↗</span></a>
+  </header>
+  <main class="shell">
+    <div class="intro">
+      <h1>Campaign links</h1>
+      <p>Create short links and see when they are opened.</p>
+    </div>
+    <div class="workspace">
+      <section class="composer panel" aria-labelledby="create-title">
+        <h2 id="create-title">Create a short link</h2>
+        <form id="create-form">
+          <label for="destination">Destination URL</label>
+          <input id="destination" type="url" name="url" placeholder="https://example.com/winter-sale" required maxlength="4096" autocomplete="url">
+          <label for="custom-code">Custom code <span>(optional)</span></label>
+          <input id="custom-code" name="custom_code" placeholder="winter-sale" maxlength="48" pattern="[a-z0-9_\-]{1,48}" title="1–48 lowercase letters, numbers, hyphens or underscores" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <button class="primary create" id="create-button" type="submit">Create link <span aria-hidden="true">→</span></button>
+          <p id="create-message" class="message" role="status" hidden></p>
+        </form>
+        <section id="created-result" class="created-result" aria-labelledby="result-label" aria-live="polite" hidden>
+          <h3 id="result-label">Your short link</h3>
+          <div class="result-row">
+            <input id="share-url" type="text" aria-label="Shareable short URL" readonly>
+            <button type="button" id="copy" class="light-button">Copy</button>
+            <a id="open" class="light-button" target="_blank" rel="noopener noreferrer">Open ↗</a>
+          </div>
+        </section>
+      </section>
+
+      <section class="insights panel" aria-labelledby="insights-title">
+        <h2 id="insights-title">Link insights</h2>
+        <form id="lookup-form" class="lookup-row">
+          <label class="sr-only" for="lookup-code">Short code to look up</label>
+          <input id="lookup-code" placeholder="Enter a short code" required maxlength="48" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <button type="submit" class="primary">Look up</button>
+        </form>
+        <form id="unlock-form" class="unlock" hidden>
+          <label for="team-key">Team key</label>
+          <div class="lookup-row"><input id="team-key" type="password" required autocomplete="off"><button class="secondary" type="submit">Unlock</button></div>
+        </form>
+        <p id="stats-message" class="message" role="status" hidden></p>
+        <div id="empty-insights" class="empty">
+          <img src="/assets/mark.svg" alt="">
+          <h3>Choose a link</h3>
+          <p>Enter a short code above or create a link to see its activity.</p>
+        </div>
+        <div id="stats" hidden>
+          <div class="selected">
+            <div class="selected-head"><h3 id="selected-code"></h3><button type="button" class="secondary" id="refresh"><span aria-hidden="true">↻</span> Refresh stats</button></div>
+            <p class="destination-line">Destination <span id="selected-url"></span></p>
+            <p class="created-line">Created <time id="selected-created"></time></p>
+          </div>
+          <dl class="metrics">
+            <div><dt>Total clicks</dt><dd id="total">0</dd></div>
+            <div><dt>Last opened</dt><dd id="last">—</dd></div>
+          </dl>
+          <figure class="activity">
+            <figcaption><h3>Clicks over 7 days</h3><span>UTC</span></figcaption>
+            <div class="chart" aria-hidden="true"><div class="scale" id="scale"></div><div class="plot" id="bars"></div></div>
+            <ul class="sr-only" id="chart-values" aria-label="Daily clicks"></ul>
+          </figure>
+          <div class="recent"><div class="section-head"><h3>Recent opens</h3><span id="recent-count"></span></div>
+            <p id="no-visits" class="quiet">This link has no recorded opens yet.</p>
+            <ol id="visit-list"></ol>
+          </div>
+        </div>
+      </section>
+    </div>
+    <noscript>Enable JavaScript to use this dashboard. The HTTP API is available at /api/links.</noscript>
+  </main>
+</body>
+</html>

@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!linkroom/
+!linkroom/**
+**/__pycache__/
+**/*.pyc

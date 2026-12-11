@@ -1,0 +1,75 @@
+name: Linkroom checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  api:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m unittest discover -v
+      - run: python scripts/demo.py
+
+  dashboard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-browser.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/browser_flow.py
+
+  deployment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build container and verify Compose volume persistence
+        run: |
+          docker compose up -d --build --wait
+          python3 scripts/demo.py --base-url http://localhost:8000 --receipt "$RUNNER_TEMP/compose.json"
+          docker compose down
+          docker compose up -d --wait
+          python3 scripts/demo.py --base-url http://localhost:8000 --verify "$RUNNER_TEMP/compose.json"
+          docker compose down
+      - uses: helm/kind-action@v1.12.0
+        with:
+          cluster_name: linkroom-ci
+      - name: Verify Kubernetes deployment and pod replacement
+        run: |
+          kind load docker-image linkroom:local --name linkroom-ci
+          kubectl apply -k deploy/k8s
+          kubectl -n linkroom rollout status deployment/linkroom --timeout=180s
+          forward() {
+            kubectl -n linkroom port-forward service/linkroom 18080:80 > "$RUNNER_TEMP/forward.log" 2>&1 &
+            forward_pid=$!
+            for _ in {1..30}; do
+              if curl -fsS http://127.0.0.1:18080/health/ready >/dev/null; then return 0; fi
+              sleep 1
+            done
+            cat "$RUNNER_TEMP/forward.log"
+            return 1
+          }
+          forward
+          python3 scripts/demo.py --base-url http://127.0.0.1:18080 --receipt "$RUNNER_TEMP/kind.json"
+          kill "$forward_pid"
+          wait "$forward_pid" || true
+          kubectl -n linkroom rollout restart deployment/linkroom
+          kubectl -n linkroom rollout status deployment/linkroom --timeout=180s
+          forward
+          python3 scripts/demo.py --base-url http://127.0.0.1:18080 --verify "$RUNNER_TEMP/kind.json"
+          kill "$forward_pid"
+      - name: Show pod events on failure
+        if: failure()
+        run: kubectl -n linkroom get events --sort-by=.metadata.creationTimestamp || true

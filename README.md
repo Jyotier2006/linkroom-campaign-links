@@ -2,6 +2,8 @@
 
 A FastAPI link shortener for a marketing team. Create a named campaign link, share it, and look up its visits in a small browser dashboard. Five successful creations are allowed per client IP in any rolling 60 seconds. Existing links keep redirecting while creation is limited.
 
+[Watch the 4-minute 23-second live demo](https://github.com/Jyotier2006/linkroom-campaign-links/blob/main/Linkroom_Demo.mp4)
+
 ## Start locally
 
 **Docker Compose** needs Docker with the Compose plugin. From the repository root:

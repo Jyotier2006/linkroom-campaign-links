@@ -1,0 +1,14 @@
+services:
+  app:
+    build: .
+    image: linkroom:local
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://localhost:8000}"
+      TEAM_API_KEY: "${TEAM_API_KEY:-}"
+    volumes:
+      - linkroom-data:/data
+    restart: unless-stopped
+volumes:
+  linkroom-data:
