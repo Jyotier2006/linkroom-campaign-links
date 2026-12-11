@@ -1,51 +1,80 @@
 # Architecture
 
-## Request paths
+This document explains how Linkroom keeps its data correct under concurrent requests. The [README](../README.md) has the overview diagrams.
 
-```mermaid
-flowchart TD
-    Client["Dashboard or HTTP client"] --> API["FastAPI routes"]
-    API --> Create["Create link"]
-    API --> Open["Open link"]
-    API --> Stats["Read insights"]
-    Create --> Limit["Check IP quota"]
-    Limit --> DB[("SQLite")]
-    Open --> DB
-    Stats --> DB
-```
+## Layers
 
-The dashboard and Swagger UI call the public API. Route functions translate HTTP inputs and errors. The service controls each unit of work. Connections have a short lifetime and each request receives its own connection. Synchronous route handlers run blocking SQLite work off the async event loop. Time and code generation are injected into the service for deterministic tests.
+| Module | Responsibility | Knows about HTTP? | Knows about SQL? |
+| --- | --- | --- | --- |
+| `main.py` | Routes, status codes, response headers, the self-link check | Yes | No |
+| `models.py` | Request and response shapes, URL validation, code normalization, site comparison | No | No |
+| `service.py` | One method per use case, each wrapped in one transaction | No | Yes |
+| `limiter.py` | Quota rules, retry timing, client identity | No | Yes |
+| `database.py` | Connections, schema, `BEGIN`, `COMMIT`, `ROLLBACK` | No | Yes |
+
+Each request opens its own short-lived SQLite connection. Route handlers are plain `def` functions, so FastAPI runs them in a thread pool and blocking SQLite calls never stall the event loop. Time and code generation are passed into `LinkService`, which lets tests move the clock by single microseconds and force code collisions.
 
 ## Data model
 
-| Relation | Key and relevant index | Reason |
+| Table | Key and index | Purpose |
 | --- | --- | --- |
-| `links(code, destination, created_us)` | Primary key on code | The generated and custom aliases share one namespace. The database arbitrates collisions. |
-| `visits(id, link_code, visited_us)` | Foreign key to links. Index on code, descending visit time and descending id | A row is one successful GET. The index supports recent opens and date ranges. ID breaks timestamp ties. |
-| `creation_events(client_ip, created_us)` | Composite index on client IP and descending creation time. Separate expiry index | Read at most five active events. Remove expired records efficiently as new links are created. |
+| `links(code, destination, created_us)` | Primary key on `code` | Custom and generated codes share one namespace, and the database settles collisions. |
+| `visits(id, link_code, visited_us)` | Foreign key to `links`. Index on `(link_code, visited_us DESC, id DESC)` | One row per counted visit. The index serves the total, the latest ten and the daily ranges. `id` breaks ties between equal timestamps. |
+| `creation_events(client_ip, created_us)` | Index on `(client_ip, created_us DESC)` and on `created_us` | One row per successful creation, for the 5-per-minute quota. |
+| `creation_attempts(client_ip, created_us)` | Same two indexes | One row per attempt that reached the database, for the 30-per-minute quota. |
 
-Integers store UTC Unix time in microseconds. Responses use RFC 3339 UTC timestamps ending in `Z`. No visitor IP is stored in the analytics table. The limiter needs a creator IP while its events are active. Expired quota rows are pruned on the next successful creation. An idle database can retain old rows until then.
+Times are integer UTC microseconds. The API formats them as RFC 3339 strings ending in `Z`. Expired quota rows are deleted whenever a new row is written to the same table. No visitor IP is stored. The `client_ip` column holds the quota key: an IPv4 address or an IPv6 `/64` network.
 
-## Create and rate-limit atomically
+The schema uses `CREATE … IF NOT EXISTS`, so a database created by an older version gains the `creation_attempts` table on the next start.
 
-1. Validate the body and destination. Select the client address supplied by the ASGI server.
-2. Start `BEGIN IMMEDIATE` and then read the clock. SQLite serializes writes before a competing request can inspect the last quota slot.
-3. Select the newest five events with `created_us > now - 60 seconds` for that client. If there are five, the wait is the oldest active event's expiry minus the current time. Round up to whole seconds and respond with 429.
-4. Insert the code with a uniqueness conflict target. A custom collision becomes 409. A generated collision is retried with a fresh cryptographically random eight-character code. A bounded retry limit produces a temporary 503.
-5. Append the quota event and commit both records together. If either write fails, both roll back. A quota rejection takes precedence over alias conflicts when the client is already full.
+## Creating a link
 
-An event precisely 60 seconds old has expired. A rejected duplicate, invalid request or failed database transaction uses zero slots. Two app processes pointed at the same SQLite file share state. The creation lock is held only for database work. Busy connections wait up to five seconds and can return 503 with a one-second retry delay.
+1. FastAPI validates the body with Pydantic. Custom codes are lowercased first, so `Winter-Sale` becomes `winter-sale`. Invalid input returns `422` and never touches the database.
+2. `main.py` compares the destination's site (host plus port, with loopback spellings merged and ports 80 and 443 treated as one) against `PUBLIC_BASE_URL` and the `Host` the request arrived on. A match returns `422`, because the link would redirect to itself.
+3. `LinkService.create` opens `BEGIN IMMEDIATE`, which takes SQLite's writer lock, and only then reads the clock.
+4. `limiter.check_allowance` reads at most 5 or 30 recent rows for the client from each quota table. If either quota is full, it raises `CreationLimited` with the longer of the waits, rounded up to whole seconds. The transaction rolls back, so a refused request records nothing.
+5. The attempt is recorded. The insert uses `ON CONFLICT(code) DO NOTHING`.
+   - **Inserted:** the creation is recorded and everything commits together. The response is `201`.
+   - **Custom code taken:** the transaction commits the attempt only, and then `CodeTaken` becomes `409`. Raising after the commit is what makes repeated duplicates count toward the attempt quota.
+   - **Generated code taken:** retry with a new random code, up to 12 times. If every try collides, `CodeGenerationBusy` rolls back and returns `503`.
+6. If any write fails, for example on a full disk, the whole transaction rolls back. A failed request never uses quota.
 
-## Record visits and calculate insights
+### Why `BEGIN IMMEDIATE`
 
-A redirect starts a short write transaction, checks the link, appends one visit, commits, and returns 302 with `Cache-Control: no-store`. A server-side visit is still counted if the destination site fails to load. A missing code raises 404 before insertion. The creation limiter is absent from this route. Heavy write contention can still affect availability.
+A plain `BEGIN` takes the write lock only at the first write. Two requests could then both read "4 events", both insert, and the client would get 6 links. `BEGIN IMMEDIATE` makes the second request wait until the first commits, so it reads 5 events and receives `429`. The test `test_two_connections_compete_for_one_remaining_slot` checks this with two real connections.
 
-A read transaction captures a consistent snapshot for the lifetime count, the ten newest visits and the seven-day chart. Daily aggregation uses integer UTC-day boundaries. The service returns all seven dates, including days with zero visits. The dashboard never estimates totals in the browser. A lifetime count scans that link's visit index. For very hot links, a later version could maintain rollups in the same write transaction and keep raw events for reconciliation.
+### The window boundary
 
-## Key tradeoffs
+An event exactly 60 seconds old is outside the window (`created_us > now - 60 s`). The retry time is `oldest_active + 60 s - now`, rounded **up**. A client that waits the advertised number of seconds always succeeds. `test_sliding_window_rounds_up_and_expires_at_exact_boundary` moves the clock to one microsecond before expiry and then to the exact boundary.
 
-- **SQLite and WAL.** A reviewer can run the project without provisioning a database. Readers can coexist with a writer. All writes still share the file's writer lock.
-- **Per-IP identity.** A shared office gateway can group multiple users under one quota. The default launch ignores forwarded headers. An operator introducing a trusted proxy must configure the server's trusted upstreams and ensure the proxy overwrites the forwarded address. A port-forward is a local demo transport.
-- **Access to insights.** An optional shared key protects stats. The dashboard prompts for it in memory and sends it in `X-Team-Key`. For a public multi-team product, add authenticated users, team ownership, and per-link authorization.
-- **Public URL.** The service uses an explicitly configured origin to build shareable links, independent of request Host headers. Localhost is appropriate for a local demo. Set an externally reachable HTTPS origin before sharing with other machines.
-- **Scaling.** Keep the example on one node with local, durable SQLite storage. To scale to multiple API replicas across nodes, move links, visits and limiter state to PostgreSQL and serialize quota decisions per IP inside a transaction. A database change alone does not solve the last-slot race.
+### Client identity
+
+`limiter.client_key` turns the TCP peer address into a quota key:
+
+| Peer address | Quota key |
+| --- | --- |
+| `192.0.2.1` | `192.0.2.1` |
+| `::ffff:192.0.2.1` (IPv4-mapped IPv6) | `192.0.2.1` |
+| `2001:db8::abcd:1` | `2001:db8::/64` |
+
+Internet providers typically assign one IPv6 `/64` to a household or server. Limiting per `/64` stops one machine from rotating addresses to get a fresh quota.
+
+## Opening a link
+
+`GET /r/{code}` lowercases the code, opens a short write transaction, confirms the link exists, inserts a visit and commits. Only then does it return `302` with `Cache-Control: no-store`. A missing code raises `404` before any insert. The creation quotas don't apply to this route.
+
+`HEAD /r/{code}` uses a read-only transaction and returns the same `302` without inserting a visit. Link checkers use `HEAD` to confirm a URL works, and that isn't a person opening the link.
+
+A visit is counted when the server records it, even if the destination page later fails to load. Link-preview bots that send `GET` are counted like any other client.
+
+## Reading insights
+
+`stats` reads inside one transaction, so the link, total, latest ten and daily totals all come from the same snapshot. Daily totals use integer division of microseconds by the length of a UTC day. The service fills in every one of the seven days, including days with zero visits, so the dashboard never has to estimate.
+
+## Trade-offs
+
+- **SQLite.** It needs no database server and runs anywhere. All writes share one lock, which is fine for an internal tool. Busy connections wait up to 5 seconds and then return `503` with `Retry-After: 1`.
+- **Per-IP identity.** People behind one office gateway share a quota. The app ignores forwarded headers by default. Behind a trusted proxy, enable uvicorn's proxy headers only for that proxy's address.
+- **Insights access.** Anyone who knows a code can read its stats unless `TEAM_API_KEY` is set. A multi-team product would need user accounts and per-link ownership.
+- **Public URL.** Short links are built from the configured `PUBLIC_BASE_URL`, not from the request's `Host` header, which a client can set to anything.
+- **Scaling out.** Several replicas on several nodes would need PostgreSQL for links, visits and quotas. The per-client quota check would still need to be serialized, for example with `SELECT … FOR UPDATE` on a per-client row or an advisory lock. Changing the database alone doesn't remove the last-slot race.

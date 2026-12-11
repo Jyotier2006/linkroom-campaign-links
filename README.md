@@ -1,24 +1,350 @@
+<div align="center">
+
+<img src="linkroom/static/mark.svg" width="64" alt="Linkroom logo">
+
 # Linkroom
 
-A FastAPI link shortener for a marketing team. Create a named campaign link, share it, and look up its visits in a small browser dashboard. Five successful creations are allowed per client IP in any rolling 60 seconds. Existing links keep redirecting while creation is limited.
+**Short campaign links with spam protection and click insights, for an internal marketing team.**
+
+[![Linkroom checks](https://github.com/Jyotier2006/linkroom-campaign-links/actions/workflows/ci.yml/badge.svg)](https://github.com/Jyotier2006/linkroom-campaign-links/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)
+![Kubernetes](https://img.shields.io/badge/Kubernetes-kind%20tested-326CE5?logo=kubernetes&logoColor=white)
+
+</div>
+
+Linkroom turns a long campaign URL into a short link such as `http://localhost:8000/r/winter-sale`, redirects every visitor to the original page, and records each visit. Team members can look up a code to see its destination, creation time, total clicks and latest opens. A rate limiter written in plain Python stops any single client from creating more than five links a minute. Existing links always keep redirecting.
 
 ## Demo
 
 https://github.com/user-attachments/assets/4d604808-ffb9-420b-8ba6-8fcadf2e16c2
 
-The 4-minute 23-second recording shows the live dashboard and API, the quota countdown, successful opens during cooldown, and the code and tests behind them. [Download the MP4](https://github.com/Jyotier2006/linkroom-campaign-links/raw/refs/heads/main/Linkroom_Demo.mp4).
+The 4-minute 23-second recording shows the dashboard and API, the quota countdown, redirects working while creation is blocked, and the code and tests behind them. [Download the MP4](https://github.com/Jyotier2006/linkroom-campaign-links/raw/refs/heads/main/Linkroom_Demo.mp4).
 
-## Start locally
+## Contents
 
-**Docker Compose** needs Docker with the Compose plugin. From the repository root:
+- [What the brief asked for](#what-the-brief-asked-for)
+- [Quick start](#quick-start)
+- [Architecture](#architecture)
+- [Request workflows](#request-workflows)
+- [Spam protection](#spam-protection)
+- [Data model](#data-model)
+- [API reference](#api-reference)
+- [Edge cases](#edge-cases)
+- [Run with Python](#run-with-python)
+- [Run with Docker](#run-with-docker)
+- [Run on Kubernetes](#run-on-kubernetes)
+- [Configuration](#configuration)
+- [Testing and CI](#testing-and-ci)
+- [Project structure](#project-structure)
+- [Design decisions](#design-decisions)
+- [Limits and next steps](#limits-and-next-steps)
+
+## What the brief asked for
+
+| Requirement | How Linkroom meets it |
+| --- | --- |
+| Submit a valid web URL and get a short link | `POST /api/links` accepts absolute `http`/`https` URLs only and returns `201` with the short URL. The query string and fragment are kept exactly, so UTM tags survive. |
+| Optional custom name, rejected cleanly if taken | `custom_code` takes 1–48 letters, digits, `-` or `_`. Codes are case-insensitive and saved in lowercase. A taken name returns `409 Conflict` and uses none of the creation quota. |
+| Generate a unique code when none is given | An eight-character code from `secrets` (36⁸ ≈ 2.8 trillion options). The database's primary key decides collisions, and the service retries with a fresh code. |
+| No more than 5 links per client per minute | A sliding-window limiter in [`limiter.py`](linkroom/limiter.py), written in plain Python with SQLite and no rate-limiting library. |
+| Say how long to wait | `429 Too Many Requests`, a `Retry-After` header and `retry_after_seconds` in the body, rounded up to whole seconds. |
+| Visiting links is never blocked | The redirect route has no quota at all. Tests open links while creation is blocked. |
+| Redirect, and record every valid visit | `GET /r/{code}` stores one visit row, then returns `302` to the destination. |
+| Unknown links get a proper response | `404` with a JSON message. Nothing is recorded. |
+| Insights per code | `GET /api/links/{code}/stats` returns the original URL, creation time, total clicks, last access, the 10 latest timestamps and a 7-day UTC chart. |
+
+## Quick start
+
+Choose one option. Each serves the dashboard at **http://localhost:8000** and interactive API docs at **http://localhost:8000/docs**.
+
+<table>
+<tr><th>🐍 Python</th><th>🐳 Docker Compose</th><th>☸️ Kubernetes (kind)</th></tr>
+<tr valign="top"><td>
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m uvicorn linkroom.main:app --port 8000 --no-proxy-headers
+```
+
+</td><td>
 
 ```sh
 docker compose up --build -d --wait
 ```
 
-Open **http://localhost:8000** for the dashboard or **http://localhost:8000/docs** for interactive Swagger UI. Both interfaces serve their assets locally. The initial database is empty. Use `docker compose down` to stop the app. The named volume retains links, visits, and unexpired quota records.
+</td><td>
 
-**Python** needs Python 3.11 or newer. Create a virtual environment and install the dependencies from the repository root.
+```sh
+docker build -t linkroom:local .
+kind create cluster --name linkroom
+kind load docker-image linkroom:local --name linkroom
+kubectl apply -k deploy/k8s
+kubectl -n linkroom port-forward svc/linkroom 8000:80
+```
+
+</td></tr>
+</table>
+
+Then try the guided walkthrough against the running app:
+
+```sh
+python scripts/demo.py --base-url http://127.0.0.1:8000
+```
+
+> [!NOTE]
+> On Windows, `localhost` resolves to IPv6 `::1` first. The app listens on IPv4 only, so Python and PowerShell wait about 2 seconds per request before falling back. Browsers and `curl` switch over immediately. Use `127.0.0.1` in scripts.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Clients
+        UI["Dashboard<br/>static HTML, CSS, JS"]
+        SW["Swagger UI<br/>/docs"]
+        CLI["curl, scripts,<br/>other services"]
+        V["Visitors opening<br/>short links"]
+    end
+
+    subgraph App["FastAPI app · linkroom/"]
+        M["main.py<br/>routes, HTTP errors,<br/>self-link check"]
+        MD["models.py<br/>input validation,<br/>code normalization"]
+        S["service.py<br/>create · open · peek · stats<br/>transaction boundaries"]
+        L["limiter.py<br/>sliding-window quotas,<br/>IPv6 /64 grouping"]
+        D["database.py<br/>connections, schema,<br/>commit and rollback"]
+    end
+
+    DB[("SQLite, WAL mode<br/>links · visits<br/>creation_events · creation_attempts")]
+
+    UI --> M
+    SW --> M
+    CLI --> M
+    V --> M
+    M --> MD
+    M --> S
+    S --> L
+    S --> D
+    L --> D
+    D --> DB
+```
+
+Each layer has one job. Routes translate HTTP into function calls and errors into status codes. The service owns every unit of work and its transaction. The limiter holds the quota rules. Only the database module talks to SQLite. The clock and the code generator are injected into the service, so tests control time exactly instead of sleeping.
+
+## Request workflows
+
+### Creating a link
+
+```mermaid
+flowchart TD
+    A["POST /api/links"] --> B{"Valid body?<br/>http/https URL,<br/>code pattern"}
+    B -->|no| R422["422 Unprocessable"]
+    B -->|yes| C{"Destination is<br/>Linkroom itself?"}
+    C -->|yes| R422b["422 Cannot point back"]
+    C -->|no| T["BEGIN IMMEDIATE<br/>take the writer lock, read the clock"]
+    T --> Q{"Attempt quota or<br/>creation quota full?"}
+    Q -->|yes| R429["429 + Retry-After<br/>rollback, nothing stored"]
+    Q -->|no| ATT["Record the attempt"]
+    ATT --> INS{"INSERT code<br/>ON CONFLICT DO NOTHING"}
+    INS -->|"custom code taken"| C409["COMMIT the attempt"] --> R409["409 Conflict"]
+    INS -->|"generated code taken"| RETRY{"Fewer than<br/>12 tries?"}
+    RETRY -->|yes| INS
+    RETRY -->|no| R503["503 rollback, retry later"]
+    INS -->|inserted| REC["Record the creation"] --> COMMIT["COMMIT"] --> R201["201 Created<br/>short_url + Location header"]
+```
+
+Validation and the self-link check run before the database is touched, so bad input never uses quota. Both quotas are checked and updated inside the same `BEGIN IMMEDIATE` transaction as the insert. Two requests competing for a client's last slot therefore can't both succeed.
+
+### Opening a link and reading insights
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Visitor
+    actor Marketer
+    participant API as FastAPI
+    participant Svc as LinkService
+    participant DB as SQLite
+
+    Visitor->>API: GET /r/Winter-Sale
+    API->>Svc: open("winter-sale")
+    Svc->>DB: BEGIN IMMEDIATE, find link, INSERT visit only if found, COMMIT
+    alt code exists
+        API-->>Visitor: 302 Location = original URL, Cache-Control no-store
+    else unknown code
+        API-->>Visitor: 404 No link was found
+    end
+
+    Note over Visitor,API: HEAD /r/{code} returns the same 302 but records nothing
+
+    Marketer->>API: GET /api/links/winter-sale/stats
+    API->>Svc: stats("winter-sale")
+    Svc->>DB: one read snapshot - count, latest 10, 7 daily totals
+    API-->>Marketer: 200 JSON insights
+```
+
+A `302` (temporary) redirect is deliberate. Browsers cache a `301` and skip the server next time, and those visits would never be counted.
+
+## Spam protection
+
+The limiter is a **sliding-window log**. Each client has an event row per action, and a request is allowed when fewer than *N* events are younger than 60 seconds. Unlike a fixed window that resets on the minute, this can't be gamed by sending 5 requests at 0:59 and 5 more at 1:00.
+
+```text
+time (s)        0    5    10   15   20  ............ 45 ............ 60   65
+creations       ●    ●    ●    ●    ●
+                └──────────── 60-second window of the oldest event ─────┘
+request at 45 s  →  429, Retry-After: 15    (the event at 0 s expires at 60 s)
+request at 60 s  →  201 Created             (the event at 0 s has left the window)
+request at 61 s  →  429, Retry-After: 4     (the event at 5 s expires at 65 s)
+```
+
+| Quota | Limit per client per rolling minute | What counts | Why |
+| --- | --- | --- | --- |
+| `creations` | **5** | Links actually created | The brief's rule. Stops bots filling the database. |
+| `attempts` | **30** | Every request that reaches the database, including rejected duplicates | Stops a bot from hammering the writer lock with `409`s or probing for taken names. |
+
+The 429 body names the quota that blocked the request, so the dashboard can explain it:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 15
+Cache-Control: no-store
+
+{"detail":"Creation limit reached. Try again in 15 seconds.","limit":"creations","retry_after_seconds":15}
+```
+
+**Who counts as a client?** IPv4 clients are limited per address. IPv6 clients are limited per **/64 block**, because a single household or server normally owns a whole /64 and could otherwise rotate through billions of addresses. The app uses the TCP peer address and ignores `X-Forwarded-For` by default, so a client can't fake its identity with a header.
+
+**Why store quota events in SQLite instead of a Python dict?** The quota survives restarts and is shared by every worker process using the same file. The check and the insert also commit or roll back together, so a failed write never spends quota.
+
+## Data model
+
+```mermaid
+erDiagram
+    LINKS ||--o{ VISITS : "is opened as"
+    LINKS {
+        TEXT code PK "lowercase, 1-48 chars"
+        TEXT destination "original URL, unchanged"
+        INTEGER created_us "UTC microseconds"
+    }
+    VISITS {
+        INTEGER id PK
+        TEXT link_code FK
+        INTEGER visited_us "UTC microseconds"
+    }
+    CREATION_EVENTS {
+        TEXT client_ip "IPv4 or IPv6 /64"
+        INTEGER created_us
+    }
+    CREATION_ATTEMPTS {
+        TEXT client_ip "IPv4 or IPv6 /64"
+        INTEGER created_us
+    }
+```
+
+- One row per visit means the total and the recent timestamps come from the same data and can't drift apart. An index on `(link_code, visited_us DESC)` keeps both queries fast.
+- Times are stored as integer microseconds, so ordering is exact. The API returns RFC 3339 UTC strings such as `2026-12-12T09:30:00.123456Z`.
+- Expired quota rows are deleted as new ones are written, so the quota tables stay small. Visitor IPs are never stored.
+
+## API reference
+
+| Method and path | Success | Other responses |
+| --- | --- | --- |
+| `POST /api/links` | `201` with code, short URL, original URL, creation time and a `Location` header | `409` code taken · `422` invalid input or self-link · `429` quota used up · `503` temporary failure |
+| `GET /r/{code}` | `302` to the destination, after the visit is saved | `404` unknown code · `503` database busy |
+| `HEAD /r/{code}` | `302` without recording a visit | `404` unknown code |
+| `GET /api/links/{code}/stats` | `200` with insights | `404` unknown code · `401` wrong or missing team key, if one is configured |
+| `GET /health/live` | `200` while the process is up | |
+| `GET /health/ready` | `200` when the database answers | `503` storage unavailable |
+
+**macOS, Linux or Git Bash**
+
+```sh
+curl -i http://localhost:8000/api/links \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://example.org/?utm_source=email","custom_code":"winter-sale"}'
+
+curl -i http://localhost:8000/r/winter-sale            # 302, counts one visit
+curl http://localhost:8000/api/links/winter-sale/stats
+```
+
+**Windows PowerShell**
+
+```powershell
+$body = @{ url = "https://example.org/?utm_source=email"; custom_code = "winter-sale" } | ConvertTo-Json
+Invoke-RestMethod -Method Post http://127.0.0.1:8000/api/links -ContentType "application/json" -Body $body
+
+curl.exe -i http://127.0.0.1:8000/r/winter-sale          # 302, counts one visit
+Invoke-RestMethod http://127.0.0.1:8000/api/links/winter-sale/stats
+```
+
+<details>
+<summary><b>Example responses</b></summary>
+
+`POST /api/links` → `201 Created`
+
+```json
+{
+  "code": "winter-sale",
+  "short_url": "http://localhost:8000/r/winter-sale",
+  "original_url": "https://example.org/?utm_source=email",
+  "created_at": "2026-12-12T09:30:00.123456Z"
+}
+```
+
+`GET /api/links/winter-sale/stats` → `200 OK`
+
+```json
+{
+  "code": "winter-sale",
+  "short_url": "http://localhost:8000/r/winter-sale",
+  "original_url": "https://example.org/?utm_source=email",
+  "created_at": "2026-12-12T09:30:00.123456Z",
+  "total_clicks": 2,
+  "last_accessed_at": "2026-12-12T09:31:10.654321Z",
+  "recent_accesses": ["2026-12-12T09:31:10.654321Z", "2026-12-12T09:30:42.000001Z"],
+  "daily_clicks": [
+    {"date": "2026-12-06", "clicks": 0},
+    {"date": "2026-12-07", "clicks": 0},
+    {"date": "2026-12-08", "clicks": 0},
+    {"date": "2026-12-09", "clicks": 0},
+    {"date": "2026-12-10", "clicks": 0},
+    {"date": "2026-12-11", "clicks": 0},
+    {"date": "2026-12-12", "clicks": 2}
+  ]
+}
+```
+
+A new link has `total_clicks: 0`, `last_accessed_at: null`, an empty `recent_accesses` list and seven zero days.
+
+</details>
+
+## Edge cases
+
+| Situation | Result |
+| --- | --- |
+| Custom code already exists, in any letter case | `409`, and the original link is unchanged |
+| `Winter-Sale` as a custom code | Saved as `winter-sale`. `/r/WINTER-SALE` and `/r/winter-sale` both work. |
+| `example.com`, `ftp://…`, `javascript:…`, `https://user:pass@…`, spaces, port `65536` | `422` with a readable message |
+| Destination on Linkroom's own host, such as `http://localhost:8000/r/loop` | `422`. A link to itself would loop forever and count a click on every hop. `localhost`, `127.0.0.1`, `[::1]` and `0.0.0.0` are treated as the same host. |
+| Generated code collides with an existing one | Retried with a new random code, up to 12 times, then `503` |
+| Sixth creation within 60 seconds | `429` with `Retry-After`. Redirects and stats keep working. |
+| 31st attempt within 60 seconds, for example repeated duplicates | `429` with `"limit": "attempts"` |
+| Two requests race for the client's last slot | Exactly one `201` and one `429`, guaranteed by `BEGIN IMMEDIATE` |
+| Client rotates IPv6 addresses inside one /64 | Shares a single quota |
+| Unknown code | `404`. No visit is stored. |
+| `HEAD` request from a link checker | `302` without counting a visit |
+| Reading stats | Never counts as a visit |
+| Trailing slash, `/r/winter-sale/` | `307` to `/r/winter-sale` |
+| International domain, `https://bücher.example` | Stored exactly as typed. The redirect header uses the punycode form. |
+| Database busy for more than 5 seconds | `503` with `Retry-After: 1` instead of hanging |
+| Process, container or pod restart | Links, visits and active quotas persist |
+
+## Run with Python
+
+Needs **Python 3.11 or newer** (tested on 3.11, 3.12 and 3.14).
 
 **Windows PowerShell**
 
@@ -37,90 +363,114 @@ python -m pip install -r requirements-dev.txt
 python -m uvicorn linkroom.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 ```
 
-The default Python database is `data/linkroom.sqlite3`, created automatically on startup. `requirements.txt` alone is sufficient to run the service.
+The database is created at `data/linkroom.sqlite3` on first start. If you use a port other than 8000, set `PUBLIC_BASE_URL` to match, for example `$env:PUBLIC_BASE_URL = "http://localhost:9000"` in PowerShell, so returned short links point to the right place.
 
-## One-minute review
+> [!TIP]
+> On Windows, avoid keeping the project inside a OneDrive, Dropbox or Google Drive folder while the app runs. Sync clients can lock SQLite's `-wal` and `-shm` files. Run it from a folder such as `C:\dev`, or set `DATABASE_PATH` to a path outside the synced folder.
 
-Use the Python environment above for these commands. On Windows, `.\.venv\Scripts\python.exe` can replace `python`.
+## Run with Docker
+
+```mermaid
+flowchart LR
+    B["Browser or curl<br/>on your machine"]
+    subgraph Docker["Docker Compose · service app"]
+        C["linkroom container<br/>python:3.12-slim<br/>uvicorn on :8000<br/>runs as UID 10001"]
+        H["HEALTHCHECK<br/>/health/ready every 10 s"]
+    end
+    V[("named volume<br/>linkroom-data")]
+    B -->|"127.0.0.1:8000"| C
+    C -->|"/data/linkroom.sqlite3"| V
+    H -.-> C
+```
 
 ```sh
-python scripts/demo.py
-python -m unittest discover -v
+docker compose up --build -d --wait   # build, start, and wait until healthy
+docker compose ps                     # STATUS shows (healthy)
+docker compose logs -f app            # follow the logs
+docker compose down                   # stop; data stays in the volume
+docker compose down -v                # stop and delete all data
 ```
 
-The first command launches a real HTTP server with a fresh temporary database, performs the walkthrough and stops the server. You can rerun it immediately. It exercises custom and generated codes, a duplicate name, query preservation, the fifth and sixth creations, redirects during cooldown, visit counts, and a missing link.
-
-To exercise an already running installation, start with five available slots on your IP:
-
-```sh
-python scripts/demo.py --base-url http://localhost:8000 --receipt receipt.json
-```
-
-This mode requires only the Python standard library and writes five example links to the target. After recreating the container or pod, verify the same record without generating another visit:
-
-```sh
-python scripts/demo.py --base-url http://localhost:8000 --verify receipt.json
-```
-
-## Dashboard walkthrough
-
-1. Enter a destination such as `https://example.org/?utm_source=instagram&campaign=winter` and enter `winter-sale` as the custom code. Create the link. **Copy** gives you the shareable URL, and **Open** follows the real redirect in a new tab.
-2. Open it twice. Return to the dashboard and choose **Refresh stats**. The lifetime count is two. The two latest timestamps and the seven-day chart come from the API. Dates are UTC.
-3. Leave the custom code blank to generate a code. Request a used name to see a conflict. Once the IP has used its five successful creations, the create button displays the server's countdown. Open and refresh remain available.
-4. Look up a code from another session using **Link insights**. The selected code is saved in the page URL for bookmarking. A configured team key is requested only when loading protected insights.
-
-## HTTP contract
-
-| Method and path | Successful result | Other outcomes |
-| --- | --- | --- |
-| `POST /api/links` | `201` with the code, destination, creation time, short URL, and a Location header | `409` name taken, `422` invalid input, `429` quota exhausted, `503` temporary storage or generation failure |
-| `GET /r/{code}` | `302` and a Location header containing the destination after the visit commits | `404` unknown code, `503` on database contention timeout |
-| `GET /api/links/{code}/stats` | `200` with the link, lifetime count, last open, latest 10 opens, and seven UTC daily totals | `404` unknown code, `401` when a configured team key is missing or incorrect |
-| `GET /health/live` | `200` while the process can answer | For liveness probes |
-| `GET /health/ready` | `200` when the links table can be queried | `503` on storage failure |
-
-Try the following in a POSIX shell. On Windows, use the interactive docs or the Python walkthrough.
-
-```sh
-curl -i http://localhost:8000/api/links \
-  -H 'Content-Type: application/json' \
-  -d '{"url":"https://example.org/?utm_source=email","custom_code":"winter-sale"}'
-
-curl -i http://localhost:8000/r/winter-sale
-curl http://localhost:8000/api/links/winter-sale/stats
-```
-
-`curl -i` displays the redirect and records one open. Omit the optional custom code to receive a generated eight-character code. Custom codes accept 1–48 lowercase ASCII letters, digits, hyphens, or underscores. Destinations must be absolute HTTP(S) URLs. Embedded credentials, whitespace and malformed ports are rejected. The original URL is stored with its query string and fragment. Unknown request fields return a validation error.
-
-A blocked creation returns an integer wait in both places:
-
-```http
-HTTP/1.1 429 Too Many Requests
-Retry-After: 15
-Cache-Control: no-store
-
-{"detail":"Creation limit reached. Try again in 15 seconds.","retry_after_seconds":15}
-```
-
-A new link has `total_clicks: 0`, `last_accessed_at: null`, an empty recent list, and seven zero-filled day buckets. A click means a successful GET to the redirect endpoint. Previews and bots that actually request the URL can therefore count. Reading statistics never increments the count.
-
-## Code and design
-
-| Location | Responsibility |
+| Image detail | Value |
 | --- | --- |
-| `linkroom/main.py` | Wires configuration, routes, HTTP errors, OpenAPI docs, static assets and health checks |
-| `linkroom/models.py` | Validates URL and custom code input and defines the response shapes |
-| `linkroom/service.py` | Runs the create, open and insights use cases inside explicit transaction boundaries |
-| `linkroom/limiter.py` | Applies the rolling window in Python, computes retry timing, records successful creations |
-| `linkroom/database.py` | Owns SQLite connections, schema, indexes, and commit/rollback behavior |
-| `linkroom/static/` | Responsive accessible dashboard implemented with HTML, CSS and JavaScript |
-| `tests/` | Real SQLite API/integration tests and optional Chromium browser checks |
-| `deploy/k8s/` | Single-replica Deployment, persistent storage, Service and namespace |
-| `.github/workflows/ci.yml` | Python tests, browser checks, Compose persistence and a local kind cluster on the runner |
+| Base | `python:3.12-slim`, with only `requirements.txt` installed |
+| User | Non-root UID/GID `10001` |
+| Port | `8000`, published on `127.0.0.1` only, so it isn't exposed to your network |
+| Storage | `/data` on the named volume `linkroom-data` |
+| Health | Docker `HEALTHCHECK` calls `/health/ready` |
+| Settings | Read from an optional `.env` file. Copy [`.env.example`](.env.example) to start. |
 
-Read the [architecture notes](docs/ARCHITECTURE.md) for the data model, quota algorithm, concurrency, and deployment limits. The [deployment guide](docs/DEPLOYMENT.md) covers configuration and Kubernetes. The [presenter guide](docs/WALKTHROUGH.md) contains a four-minute recording outline and interview questions.
+To check that data survives a container replacement:
 
-## Optional browser test
+```sh
+python scripts/demo.py --base-url http://127.0.0.1:8000 --receipt receipt.json
+docker compose down
+docker compose up -d --wait
+python scripts/demo.py --base-url http://127.0.0.1:8000 --verify receipt.json
+```
+
+## Run on Kubernetes
+
+```mermaid
+flowchart LR
+    U["Browser"]
+    PF["kubectl port-forward"]
+    subgraph NS["namespace: linkroom"]
+        SVC["Service linkroom<br/>ClusterIP :80"]
+        subgraph DEP["Deployment linkroom · 1 replica · Recreate"]
+            POD["Pod<br/>non-root · read-only root FS<br/>all capabilities dropped"]
+        end
+        PVC[("PVC linkroom-data<br/>1 GiB · ReadWriteOnce")]
+        SEC["Secret linkroom-team<br/>optional"]
+    end
+    U -->|"localhost:8000"| PF
+    PF --> SVC
+    SVC -->|"targetPort 8000"| POD
+    POD -->|"mount /data"| PVC
+    SEC -.->|"TEAM_API_KEY"| POD
+```
+
+Needs Docker, [kind](https://kind.sigs.k8s.io/) and `kubectl`. The manifests in [`deploy/k8s/`](deploy/k8s) are applied together by Kustomize.
+
+```sh
+docker build -t linkroom:local .
+kind create cluster --name linkroom
+kind load docker-image linkroom:local --name linkroom
+kubectl --context kind-linkroom apply -k deploy/k8s
+kubectl --context kind-linkroom -n linkroom rollout status deployment/linkroom --timeout=180s
+kubectl --context kind-linkroom -n linkroom port-forward service/linkroom 8000:80
+```
+
+| Manifest | Contents |
+| --- | --- |
+| [`namespace.yaml`](deploy/k8s/namespace.yaml) | The `linkroom` namespace |
+| [`deployment.yaml`](deploy/k8s/deployment.yaml) | One replica with the `Recreate` strategy, readiness and liveness probes, CPU and memory limits, a hardened security context, and the optional team key from a Secret |
+| [`service.yaml`](deploy/k8s/service.yaml) | A `ClusterIP` Service from port 80 to the container's port 8000 |
+| [`storage.yaml`](deploy/k8s/storage.yaml) | A 1 GiB `ReadWriteOnce` PersistentVolumeClaim for the SQLite file |
+| [`kustomization.yaml`](deploy/k8s/kustomization.yaml) | Applies all four into the namespace |
+
+**Why one replica with `Recreate`?** SQLite allows one writer per file, and a `ReadWriteOnce` volume mounts on one node. `Recreate` stops the old pod before the new one starts, so two pods never write to the same file. Running several replicas would need a shared database such as PostgreSQL (see [next steps](#limits-and-next-steps)).
+
+To protect insights with a team key, run `kubectl -n linkroom create secret generic linkroom-team --from-literal=api-key=<your-key>`, then restart the Deployment. When you are done, `kind delete cluster --name linkroom` removes the cluster and its data. The [deployment guide](docs/DEPLOYMENT.md) covers a persistence check across pod restarts, and troubleshooting.
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PUBLIC_BASE_URL` | `http://localhost:8000` | The origin used to build short links. It must be an `http(s)` origin with no path. It also defines which destinations count as Linkroom itself. |
+| `DATABASE_PATH` | `data/linkroom.sqlite3` (Python), `/data/linkroom.sqlite3` (containers) | The SQLite file. Its folder must be writable. |
+| `TEAM_API_KEY` | empty | When set, the stats endpoint requires a matching `X-Team-Key` header. The dashboard asks for it. Creation and redirects stay open. |
+
+## Testing and CI
+
+```sh
+python -m unittest discover -v     # 25 API and integration tests on a real SQLite file
+python scripts/demo.py             # live HTTP walkthrough on a temporary server
+```
+
+The tests drive the real ASGI app through `httpx` with an injected clock. They cover the 60-second boundary down to the microsecond, `Retry-After` rounding, both quotas, IPv6 grouping, two clients racing for the last slot, rollback when a write fails, self-link rejection, case-insensitive codes, `HEAD` requests, international domains and persistence across app restarts.
+
+**Browser tests (optional)** drive the dashboard in Chromium at desktop (1536×1024) and phone (390×844) sizes:
 
 ```sh
 python -m pip install -r requirements-browser.txt
@@ -128,8 +478,61 @@ python -m playwright install chromium
 python tests/browser_flow.py
 ```
 
-Set `BROWSER_EXECUTABLE` to use an existing Chromium executable. The test runs the same flow at 1536×1024 and 390×844. CI installs browser system prerequisites using Playwright on Ubuntu.
+Every push runs three GitHub Actions jobs:
 
-## Project scope
+```mermaid
+flowchart LR
+    P["push · pull request · manual"] --> A & B & C
+    A["api job<br/>Python 3.11 and 3.12"] --> A1["unit tests"] --> A2["demo walkthrough"]
+    B["dashboard job"] --> B1["Playwright Chromium<br/>desktop and phone"]
+    C["deployment job"] --> C1["docker compose up<br/>save a receipt"] --> C2["recreate the container<br/>verify the receipt"] --> C3["kind cluster<br/>apply manifests"] --> C4["restart the pod<br/>verify the receipt"]
+```
 
-The local review setup allows insights to anyone with a code. Set `TEAM_API_KEY` for a shared team deployment. Five creations per IP, a ten-event recent list, and UTC calendar days are deliberate defaults. The Kubernetes example is for a single SQLite writer on persistent storage. Public hosting, a DNS name and individual user accounts require separate infrastructure choices.
+## Project structure
+
+```text
+linkroom-campaign-links/
+├── linkroom/
+│   ├── main.py            # FastAPI app: routes, error mapping, self-link check, docs, health
+│   ├── models.py          # request/response models, URL validation, code normalization
+│   ├── service.py         # create, open, peek, stats, each in one transaction
+│   ├── limiter.py         # sliding-window quotas and client identity (IPv6 /64)
+│   ├── database.py        # SQLite connections, schema, BEGIN/COMMIT/ROLLBACK
+│   ├── config.py          # settings from environment variables
+│   ├── errors.py          # domain errors, mapped to HTTP codes in main.py
+│   └── static/            # dashboard: index.html, app.css, app.js, mark.svg
+├── tests/
+│   ├── test_api.py        # 25 API and integration tests
+│   └── browser_flow.py    # optional Playwright dashboard test
+├── scripts/demo.py        # repeatable live walkthrough and persistence receipts
+├── deploy/k8s/            # Namespace, Deployment, Service, PVC, Kustomization
+├── docs/                  # architecture deep dive and deployment guide
+├── .github/workflows/     # CI: tests, browser, Docker and kind
+├── Dockerfile
+└── compose.yaml
+```
+
+## Design decisions
+
+| Decision | Reason |
+| --- | --- |
+| **SQLite in WAL mode** | It needs no database server, so a reviewer can run the project in one command. WAL lets reads continue while one write is in progress. |
+| **`BEGIN IMMEDIATE` for writes** | It takes the writer lock before reading the quota. That makes "check the quota, then insert" atomic across threads and processes. |
+| **Quota counts only real creations** | A typo or a taken name shouldn't cost one of five slots. The separate 30-attempt quota still limits bots. |
+| **One row per visit** | Totals, recent times and daily charts come from one source of truth, with no counter to drift. |
+| **`302` with `no-store`** | Every visit reaches the server and is counted. A `301` would be cached by browsers. |
+| **The `/r/` prefix** | Short codes can never collide with app routes such as `/docs` or `/api`. |
+| **Case-insensitive codes** | People retype links by hand. `Winter-Sale` and `winter-sale` mean the same link. |
+| **Injected clock and code generator** | Tests can jump to exactly 59.999999 s without sleeping, and force collisions on purpose. |
+| **Constant-time key comparison** | `hmac.compare_digest` keeps response timing from revealing how much of a guessed team key was correct. |
+| **Ignore forwarded headers** | `X-Forwarded-For` can be set by anyone. Behind a trusted proxy, configure uvicorn's `--forwarded-allow-ips` instead. |
+
+The [architecture notes](docs/ARCHITECTURE.md) go deeper into transactions, concurrency and trade-offs.
+
+## Limits and next steps
+
+- **Several replicas:** move links, visits and quotas to PostgreSQL and keep the per-client quota check in a single transaction. That would use `SELECT … FOR UPDATE` or an advisory lock per client.
+- **Very popular links:** keep daily rollup counters updated in the same transaction as each visit, and keep raw rows for auditing.
+- **Bot visits:** link-preview bots that send `GET` are counted, like any other client. Storing the `User-Agent` would let reports filter them out.
+- **Accounts:** the optional shared team key suits a small internal team. A larger product would need user logins and per-link ownership.
+- **Public hosting:** needs a real domain, HTTPS and a trusted reverse proxy, with `PUBLIC_BASE_URL` set to the public origin.
