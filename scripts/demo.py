@@ -105,9 +105,10 @@ def walkthrough(api: Api) -> dict:
 
     print("Create a custom link and reject the duplicate.")
     step("POST", "/api/links", 201, payload)
-    step("POST", "/api/links", 409, payload)
-    for _ in range(2):
-        headers, _ = step("GET", f"/r/{code}", 302)
+    step("POST", "/api/links", 409, {"url": url, "custom_code": code.upper()})
+    print("Open it twice, in either letter case.")
+    for path in (f"/r/{code}", f"/r/{code.upper()}"):
+        headers, _ = step("GET", path, 302)
         expect(headers["location"] == url, "The destination changed.")
     _, before = step("GET", f"/api/links/{code}/stats", 200)
     expect(before["total_clicks"] == 2, "Expected two visits.")

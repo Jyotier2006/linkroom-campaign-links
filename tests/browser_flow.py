@@ -20,7 +20,7 @@ def exercise(browser, origin: str, *, width: int, height: int):
         expect(page.get_by_role("heading", name="Choose a link")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.get_by_label("Destination URL").fill(origin + "/health/live?utm_source=browser")
-        page.get_by_label("Custom code").fill("browser-demo")
+        page.get_by_label("Custom code").fill("Browser-Demo")
         page.get_by_role("button", name="Create link").click()
         if os.getenv("TEAM_API_KEY"):
             page.get_by_label("Team key").fill(os.environ["TEAM_API_KEY"])

@@ -16,12 +16,22 @@ Code = Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,48}$", min_length=1, max_len
 WEB_URL = TypeAdapter(AnyHttpUrl)
 
 
+def normalize_code(value: str) -> str:
+    """Codes are case-insensitive. Only ASCII is folded, so no other text can become a code."""
+    return value.lower() if value.isascii() else value
+
+
 class CreateLink(BaseModel):
     model_config = ConfigDict(extra="forbid")
     url: str = Field(
         min_length=1, max_length=4096, examples=["https://example.org/sale?utm_source=email"]
     )
     custom_code: Code | None = Field(default=None, examples=["winter-sale"])
+
+    @field_validator("custom_code", mode="before")
+    @classmethod
+    def lowercase_code(cls, value: object) -> object:
+        return normalize_code(value) if isinstance(value, str) else value
 
     @field_validator("url")
     @classmethod

@@ -26,7 +26,7 @@
           <label for="destination">Destination URL</label>
           <input id="destination" type="url" name="url" placeholder="https://example.com/winter-sale" required maxlength="4096" autocomplete="url">
           <label for="custom-code">Custom code <span>(optional)</span></label>
-          <input id="custom-code" name="custom_code" placeholder="winter-sale" maxlength="48" pattern="[a-z0-9_\-]{1,48}" title="1–48 lowercase letters, numbers, hyphens or underscores" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <input id="custom-code" name="custom_code" placeholder="winter-sale" maxlength="48" pattern="[A-Za-z0-9_\-]{1,48}" title="1–48 letters, numbers, hyphens or underscores. Saved in lowercase." autocomplete="off" autocapitalize="none" spellcheck="false">
           <button class="primary create" id="create-button" type="submit">Create link <span aria-hidden="true">→</span></button>
           <p id="create-message" class="message" role="status" hidden></p>
         </form>

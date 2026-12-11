@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import Settings
 from .database import connect, initialize
 from .errors import CodeGenerationBusy, CodeTaken, CreationLimited, LinkMissing
-from .models import WEB_URL, CreatedLink, CreateLink, LinkStats
+from .models import WEB_URL, CreatedLink, CreateLink, LinkStats, normalize_code
 from .service import LinkService, now_us, random_code
 
 ASSETS = Path(__file__).with_name("static")
@@ -120,7 +120,10 @@ def create_app(
         },
     )
     def create_link(payload: CreateLink, request: Request, response: Response):
-        """Create a custom or generated code. Only committed creations consume quota."""
+        """Create a custom or generated code. Codes are case-insensitive and stored in lowercase.
+
+        Only committed creations consume quota.
+        """
         if request.client is None:
             return problem(503, "Client address unavailable.")
         record = with_short_url(links.create(payload.url, payload.custom_code, request.client.host))
@@ -140,7 +143,7 @@ def create_app(
     )
     def open_link(code: str):
         """Record one GET visit, then redirect. Visits have no creation quota."""
-        destination = links.open(code)
+        destination = links.open(normalize_code(code))
         # Normalize international hostnames for the outgoing Location header only.
         target = (
             str(WEB_URL.validate_python(destination)) if not destination.isascii() else destination
@@ -163,7 +166,7 @@ def create_app(
         ):
             return problem(401, "Enter the team key to view insights.")
         response.headers.update(NO_STORE)
-        return with_short_url(links.stats(code))
+        return with_short_url(links.stats(normalize_code(code)))
 
     @app.get("/health/live", tags=["Health"])
     def live():

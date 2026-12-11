@@ -199,11 +199,11 @@ async function lookup(code) {
       message("stats-message", apiError(body), true);
       return;
     }
-    selectedCode = code;
+    selectedCode = body.code;  // The server's lowercase form of what was typed.
     render(body);
     message("stats-message");
     const url = new URL(location.href);
-    url.searchParams.set("code", code);
+    url.searchParams.set("code", body.code);
     history.replaceState(null, "", url);
   } catch {
     if (sequence === lookupSequence) message("stats-message", "Could not load insights. Please retry.", true);

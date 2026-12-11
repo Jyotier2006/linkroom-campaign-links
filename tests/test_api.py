@@ -89,7 +89,7 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(url=url):
                 self.assertEqual((await self.create(url=url)).status_code, 422)
-        for code in ("UPPER", "a/b", "a b", "", "x" * 49):
+        for code in ("a/b", "a b", "", "x" * 49, "café", "\u212a"):
             with self.subTest(code=code):
                 self.assertEqual((await self.create(code)).status_code, 422)
         await self.full_quota()
@@ -271,3 +271,12 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
                 Settings(public_base_url=value)
         with patch.dict(os.environ, {"PUBLIC_BASE_URL": "https://example.org/"}):
             self.assertEqual(Settings.from_env().public_base_url, "https://example.org")
+
+    async def test_codes_are_case_insensitive(self):
+        created = await self.create("Winter-Sale")
+        self.assertEqual(created.json()["code"], "winter-sale")
+        self.assertEqual(created.json()["short_url"], "https://links.example/r/winter-sale")
+        self.assertEqual((await self.client.get("/r/WINTER-SALE")).status_code, 302)
+        stats = (await self.client.get("/api/links/Winter-Sale/stats")).json()
+        self.assertEqual((stats["code"], stats["total_clicks"]), ("winter-sale", 1))
+        self.assertEqual((await self.create("WINTER-sale")).status_code, 409)
