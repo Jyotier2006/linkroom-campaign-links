@@ -100,31 +100,41 @@ def walkthrough(api: Api) -> dict:
     def step(method, path, expected, payload=None):
         status, headers, body = api.request(method, path, payload)
         print(f"{method:4} {path:<39} {status}", flush=True)
-        expect(status == expected, f"Expected {expected}, received {status}: {body}")
-        return headers, body
+        allowed = expected if isinstance(expected, tuple) else (expected,)
+        expect(status in allowed, f"Expected {expected}, received {status}: {body}")
+        return status, headers, body
 
     print("Create a custom link and reject the duplicate.")
-    step("POST", "/api/links", 201, payload)
-    step("POST", "/api/links", 409, {"url": url, "custom_code": code.upper()})
+    status, headers, _ = step("POST", "/api/links", (201, 429), payload)
+    if status == 429:
+        raise RuntimeError(
+            "This IP created five links in the last minute. "
+            f"Run the walkthrough again in {headers['retry-after']} seconds."
+        )
+    status, _, _ = step("POST", "/api/links", (409, 429), {"url": url, "custom_code": code.upper()})
+    if status == 429:
+        print("     The quota is already full, so the limit applies before the name check.")
     print("Reject a link that points back to this service.")
     step("POST", "/api/links", 422, {"url": f"{api.base.geturl()}/r/{code}"})
     print("Check the link with HEAD (not counted), then open it twice in any letter case.")
     step("HEAD", f"/r/{code.upper()}", 302)
     for path in (f"/r/{code}", f"/r/{code.upper()}"):
-        headers, _ = step("GET", path, 302)
+        _, headers, _ = step("GET", path, 302)
         expect(headers["location"] == url, "The destination changed.")
-    _, before = step("GET", f"/api/links/{code}/stats", 200)
+    _, _, before = step("GET", f"/api/links/{code}/stats", 200)
     expect(before["total_clicks"] == 2, "Expected two visits.")
-    print("Total clicks: 2. Fill the remaining four slots with generated codes.")
-    for _ in range(4):
-        _, created = step("POST", "/api/links", 201, {"url": url})
-        print("     Generated:", created["code"])
-    headers, denied = step("POST", "/api/links", 429, {"url": url})
+    print("Total clicks: 2. Create generated links until this IP's quota runs out.")
+    for _ in range(5):  # The custom link already used one of the five slots.
+        status, headers, body = step("POST", "/api/links", (201, 429), {"url": url})
+        if status == 429:
+            break
+        print("     Generated:", body["code"])
+    expect(status == 429, "Six links were created within one minute.")
     wait = int(headers["retry-after"])
-    expect(1 <= wait <= 60 and wait == denied["retry_after_seconds"], "Invalid retry timing.")
+    expect(1 <= wait <= 60 and wait == body["retry_after_seconds"], "Invalid retry timing.")
     print(f"Retry-After: {wait}s. Open the existing link while creation is blocked.")
     step("GET", f"/r/{code}", 302)
-    _, after = step("GET", f"/api/links/{code}/stats", 200)
+    _, _, after = step("GET", f"/api/links/{code}/stats", 200)
     expect(
         after["total_clicks"] == 3 and len(after["recent_accesses"]) == 3, "Expected three visits."
     )
@@ -135,7 +145,7 @@ def walkthrough(api: Api) -> dict:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base-url", help="Use an already-running app with five available slots.")
+    parser.add_argument("--base-url", help="Use a running app, e.g. http://127.0.0.1:8000.")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--receipt", type=Path, help="Save the expected persisted state as JSON.")
     group.add_argument(
