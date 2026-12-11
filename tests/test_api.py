@@ -86,6 +86,8 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
             "https://a.test:65536",
             "https://a.test/a b",
             "https://a.test/\npath",
+            "https://links.example/r/loop",  # The service's own public origin.
+            "http://testserver/r/loop",  # The host this request arrived on.
         ):
             with self.subTest(url=url):
                 self.assertEqual((await self.create(url=url)).status_code, 422)
@@ -289,3 +291,24 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.head("/r/missing")).status_code, 404)
         stats = (await self.client.get("/api/links/checked/stats")).json()
         self.assertEqual(stats["total_clicks"], 0)
+
+    async def test_links_cannot_point_back_to_the_service(self):
+        local = Settings(self.settings.database, "http://localhost:8000")
+        client = await self.client_for(await self.application(settings=local))
+        for url in (
+            "http://localhost:8000/r/loop",
+            "https://LOCALHOST.:8000/",
+            "http://127.0.0.1:8000/r/loop",
+            "http://[::1]:8000/r/loop",
+            "http://0.0.0.0:8000/r/loop",
+            "http://app.localhost:8000/",
+        ):
+            with self.subTest(url=url):
+                response = await self.create(url=url, client=client)
+                self.assertEqual(response.status_code, 422)
+                self.assertIn("cannot point back", response.json()["detail"])
+        # Another port is another site, and standard ports on the public host are one site.
+        other_port = await self.create(url="http://localhost:3000/", client=client)
+        self.assertEqual(other_port.status_code, 201)
+        self.assertEqual((await self.create(url="http://links.example/r/x")).status_code, 422)
+        self.assertEqual((await self.create(url="https://links.example.org/")).status_code, 201)

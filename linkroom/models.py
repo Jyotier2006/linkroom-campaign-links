@@ -1,5 +1,6 @@
 """The public API contract. Preserve the submitted campaign URL for analytics."""
 
+import ipaddress
 from typing import Annotated
 from urllib.parse import urlsplit
 
@@ -19,6 +20,24 @@ WEB_URL = TypeAdapter(AnyHttpUrl)
 def normalize_code(value: str) -> str:
     """Codes are case-insensitive. Only ASCII is folded, so no other text can become a code."""
     return value.lower() if value.isascii() else value
+
+
+def site_key(url: str) -> tuple[str, int]:
+    """Identify the server a URL reaches: host and port, with loopback spellings merged.
+
+    Ports 80 and 443 count as one site, so http://host and https://host match.
+    """
+    parts = urlsplit(url)
+    host = (parts.hostname or "").rstrip(".")
+    try:
+        address = ipaddress.ip_address(host)
+        if address.is_loopback or address.is_unspecified:
+            host = "localhost"
+    except ValueError:
+        if host.endswith(".localhost"):
+            host = "localhost"
+    port = parts.port or 0
+    return host, 0 if port in (0, 80, 443) else port
 
 
 class CreateLink(BaseModel):

@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import Settings
 from .database import connect, initialize
 from .errors import CodeGenerationBusy, CodeTaken, CreationLimited, LinkMissing
-from .models import WEB_URL, CreatedLink, CreateLink, LinkStats, normalize_code
+from .models import WEB_URL, CreatedLink, CreateLink, LinkStats, normalize_code, site_key
 from .service import LinkService, now_us, random_code
 
 ASSETS = Path(__file__).with_name("static")
@@ -45,6 +45,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     links = LinkService(settings.database, clock, code_factory)
+    public_site = site_key(settings.public_base_url)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -121,6 +122,7 @@ def create_app(
         tags=["Links"],
         responses={
             409: {"description": "Custom code already used"},
+            422: {"description": "Invalid input, or a link back to this service"},
             429: {"description": "Five creations in the last 60 seconds. See Retry-After."},
             503: {"description": "Temporary storage or code-allocation failure"},
         },
@@ -132,6 +134,9 @@ def create_app(
         """
         if request.client is None:
             return problem(503, "Client address unavailable.")
+        # A link back to this service would redirect to itself and inflate its own clicks.
+        if site_key(payload.url) in {public_site, site_key(str(request.base_url))}:
+            return problem(422, "A short link cannot point back to Linkroom itself.")
         record = with_short_url(links.create(payload.url, payload.custom_code, request.client.host))
         response.headers["Location"] = record["short_url"]
         response.headers.update(NO_STORE)
