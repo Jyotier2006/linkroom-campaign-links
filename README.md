@@ -2,7 +2,11 @@
 
 A FastAPI link shortener for a marketing team. Create a named campaign link, share it, and look up its visits in a small browser dashboard. Five successful creations are allowed per client IP in any rolling 60 seconds. Existing links keep redirecting while creation is limited.
 
-[Watch the 4-minute 23-second live demo](https://github.com/Jyotier2006/linkroom-campaign-links/blob/main/Linkroom_Demo.mp4)
+## Demo
+
+https://github.com/user-attachments/assets/4d604808-ffb9-420b-8ba6-8fcadf2e16c2
+
+The 4-minute 23-second recording shows the live dashboard and API, the quota countdown, successful opens during cooldown, and the code and tests behind them. [Download the MP4](https://github.com/Jyotier2006/linkroom-campaign-links/raw/refs/heads/main/Linkroom_Demo.mp4).
 
 ## Start locally
 
