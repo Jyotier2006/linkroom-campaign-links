@@ -1,5 +1,6 @@
-fastapi>=0.115.12,<1
-pydantic>=2.10,<3
-uvicorn>=0.34,<1
+# Exact versions the tests and CI run against, so every install behaves the same.
+fastapi==0.167.0
+pydantic==2.14.4
+uvicorn==0.56.0
 # Serves the Swagger UI CSS and JavaScript locally.
 swagger-ui-py==25.7.1
