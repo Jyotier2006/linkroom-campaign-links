@@ -9,8 +9,8 @@ jobs:
       matrix:
         python: ["3.11", "3.12"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
           cache: pip
@@ -22,8 +22,8 @@ jobs:
   dashboard:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: python -m pip install -r requirements-browser.txt
@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build container and verify Compose volume persistence
         run: |
           docker compose up -d --build --wait
@@ -43,7 +43,7 @@ jobs:
           docker compose up -d --wait
           python3 scripts/demo.py --base-url http://localhost:8000 --verify "$RUNNER_TEMP/compose.json"
           docker compose down
-      - uses: helm/kind-action@v1.12.0
+      - uses: helm/kind-action@v1.15.2
         with:
           cluster_name: linkroom-ci
       - name: Verify Kubernetes deployment and pod replacement
