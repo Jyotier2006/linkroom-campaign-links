@@ -12,3 +12,5 @@ data/
 .coverage
 .pytest_cache/
 .DS_Store
+# Receipts written by the persistence checks in scripts/demo.py
+*receipt.json
