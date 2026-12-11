@@ -280,3 +280,12 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
         stats = (await self.client.get("/api/links/Winter-Sale/stats")).json()
         self.assertEqual((stats["code"], stats["total_clicks"]), ("winter-sale", 1))
         self.assertEqual((await self.create("WINTER-sale")).status_code, 409)
+
+    async def test_head_returns_redirect_without_counting_a_visit(self):
+        await self.create("checked")
+        response = await self.client.head("/r/Checked")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["location"], DESTINATION)
+        self.assertEqual((await self.client.head("/r/missing")).status_code, 404)
+        stats = (await self.client.get("/api/links/checked/stats")).json()
+        self.assertEqual(stats["total_clicks"], 0)

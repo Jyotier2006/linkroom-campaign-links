@@ -93,6 +93,12 @@ def create_app(
     def with_short_url(record: dict) -> dict:
         return {**record, "short_url": f"{settings.public_base_url}/r/{record['code']}"}
 
+    def redirect_to(destination: str) -> RedirectResponse:
+        # Normalize international hostnames for the outgoing Location header only.
+        if not destination.isascii():
+            destination = str(WEB_URL.validate_python(destination))
+        return RedirectResponse(destination, status_code=302, headers=NO_STORE)
+
     @app.get("/", include_in_schema=False)
     def dashboard():
         return FileResponse(ASSETS / "index.html", headers=NO_STORE)
@@ -143,12 +149,21 @@ def create_app(
     )
     def open_link(code: str):
         """Record one GET visit, then redirect. Visits have no creation quota."""
-        destination = links.open(normalize_code(code))
-        # Normalize international hostnames for the outgoing Location header only.
-        target = (
-            str(WEB_URL.validate_python(destination)) if not destination.isascii() else destination
-        )
-        return RedirectResponse(target, status_code=302, headers=NO_STORE)
+        return redirect_to(links.open(normalize_code(code)))
+
+    @app.head(
+        "/r/{code}",
+        tags=["Links"],
+        status_code=302,
+        response_class=RedirectResponse,
+        responses={
+            302: {"description": "The redirect a GET would return. No visit is recorded."},
+            404: {"description": "Unknown code"},
+        },
+    )
+    def check_link(code: str):
+        """Answer link checkers and previews with the redirect, without counting a visit."""
+        return redirect_to(links.peek(normalize_code(code)))
 
     @app.get(
         "/api/links/{code}/stats",

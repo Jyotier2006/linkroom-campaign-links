@@ -106,7 +106,8 @@ def walkthrough(api: Api) -> dict:
     print("Create a custom link and reject the duplicate.")
     step("POST", "/api/links", 201, payload)
     step("POST", "/api/links", 409, {"url": url, "custom_code": code.upper()})
-    print("Open it twice, in either letter case.")
+    print("Check the link with HEAD (not counted), then open it twice in any letter case.")
+    step("HEAD", f"/r/{code.upper()}", 302)
     for path in (f"/r/{code}", f"/r/{code.upper()}"):
         headers, _ = step("GET", path, 302)
         expect(headers["location"] == url, "The destination changed.")

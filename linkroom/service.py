@@ -60,14 +60,25 @@ class LinkService:
             raise CodeGenerationBusy
 
     def open(self, code: str) -> str:
+        """Record one visit and return the destination."""
         with transaction(self.database, write=True) as db:
-            link = db.execute("SELECT destination FROM links WHERE code = ?", (code,)).fetchone()
-            if link is None:
-                raise LinkMissing
+            destination = self._destination(db, code)
             db.execute(
                 "INSERT INTO visits (link_code, visited_us) VALUES (?, ?)", (code, self.clock())
             )
-            return link["destination"]
+            return destination
+
+    def peek(self, code: str) -> str:
+        """Return the destination without recording a visit."""
+        with transaction(self.database) as db:
+            return self._destination(db, code)
+
+    @staticmethod
+    def _destination(db, code: str) -> str:
+        link = db.execute("SELECT destination FROM links WHERE code = ?", (code,)).fetchone()
+        if link is None:
+            raise LinkMissing
+        return link["destination"]
 
     def stats(self, code: str) -> dict:
         # All three aggregates and the link are read from the same snapshot.
