@@ -297,6 +297,10 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
         stats = (await self.client.get("/api/links/Winter-Sale/stats")).json()
         self.assertEqual((stats["code"], stats["total_clicks"]), ("winter-sale", 1))
         self.assertEqual((await self.create("WINTER-sale")).status_code, 409)
+        schema = (await self.client.get("/openapi.json")).json()
+        field = schema["components"]["schemas"]["CreateLink"]["properties"]["custom_code"]
+        advertised = next(option["pattern"] for option in field["anyOf"] if "pattern" in option)
+        self.assertRegex("Winter-Sale", advertised)  # The published schema accepts it too.
 
     async def test_head_returns_redirect_without_counting_a_visit(self):
         await self.create("checked")

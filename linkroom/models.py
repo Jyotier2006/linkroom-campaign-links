@@ -13,7 +13,8 @@ from pydantic import (
     field_validator,
 )
 
-Code = Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,48}$", min_length=1, max_length=48)]
+# Either case is accepted, and the API reports what it accepts. Codes are stored in lowercase.
+Code = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,48}$", min_length=1, max_length=48)]
 WEB_URL = TypeAdapter(AnyHttpUrl)
 
 
@@ -55,7 +56,12 @@ class CreateLink(BaseModel):
     url: str = Field(
         min_length=1, max_length=4096, examples=["https://example.org/sale?utm_source=email"]
     )
-    custom_code: Code | None = Field(default=None, examples=["winter-sale"])
+    custom_code: Code | None = Field(
+        default=None,
+        examples=["winter-sale"],
+        description="1-48 letters, digits, hyphens or underscores. Case-insensitive, stored in "
+        "lowercase.",
+    )
 
     @field_validator("custom_code", mode="before")
     @classmethod
