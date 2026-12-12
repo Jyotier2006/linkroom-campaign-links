@@ -19,9 +19,15 @@ Linkroom turns a long campaign URL into a short link such as `http://localhost:8
 
 ## Demo
 
-https://github.com/user-attachments/assets/4d604808-ffb9-420b-8ba6-8fcadf2e16c2
+<p align="center">
+  <a href="https://cdn.jsdelivr.net/gh/Jyotier2006/linkroom-campaign-links@17e0da9/Linkroom_Demo.mp4">
+    <img src="docs/images/demo-thumbnail.jpg" width="860" alt="Play the 4-minute demo video. This frame shows a link's two clicks, its last opening time and the seven-day chart.">
+  </a>
+</p>
 
-The 4-minute 23-second recording shows the dashboard and API, the quota countdown, redirects working while creation is blocked, and the code and tests behind them. [Download the MP4](https://github.com/Jyotier2006/linkroom-campaign-links/raw/refs/heads/main/Linkroom_Demo.mp4).
+<p align="center"><b><a href="https://cdn.jsdelivr.net/gh/Jyotier2006/linkroom-campaign-links@17e0da9/Linkroom_Demo.mp4">▶ Watch the 4-minute demo</a></b> in your browser, or <a href="https://github.com/Jyotier2006/linkroom-campaign-links/raw/refs/heads/main/Linkroom_Demo.mp4">download the MP4</a>.</p>
+
+The recording explains the problem and the stack, then creates a custom link and a generated one, shows that `Winter-Sale` and `winter-sale` count as the same code, and opens the link with its tracking tags intact. It reads the link's clicks and seven-day chart, shows that `HEAD` requests aren't counted, walks through the limiter, and creates links until the sixth gets `429` and a countdown, while the existing link keeps counting visits. It ends with the test where two requests race for the last slot, and the Docker and Kubernetes setups, where the link and its clicks survive a restart.
 
 ## Contents
 
