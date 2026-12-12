@@ -26,6 +26,7 @@ The 4-minute 23-second recording shows the dashboard and API, the quota countdow
 ## Contents
 
 - [What the brief asked for](#what-the-brief-asked-for)
+- [Tech stack](#tech-stack)
 - [Quick start](#quick-start)
 - [Dashboard](#dashboard)
 - [Architecture](#architecture)
@@ -56,6 +57,35 @@ The 4-minute 23-second recording shows the dashboard and API, the quota countdow
 | Redirect, and record every valid visit | `GET /r/{code}` stores one visit row, then returns `302` to the destination. |
 | Unknown links get a proper response | `404` with a JSON message. Nothing is recorded. |
 | Insights per code | `GET /api/links/{code}/stats` returns the original URL, creation time, total clicks, last access, the 10 latest timestamps and a 7-day UTC chart. |
+
+## Tech stack
+
+<p align="center">
+  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.18.0/icons/python/python-original.svg" height="44" alt="Python" title="Python">&nbsp;&nbsp;
+  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.18.0/icons/fastapi/fastapi-original.svg" height="44" alt="FastAPI" title="FastAPI">&nbsp;&nbsp;
+  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.18.0/icons/swagger/swagger-original.svg" height="44" alt="Swagger UI" title="Swagger UI">&nbsp;&nbsp;
+  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.18.0/icons/sqlite/sqlite-original.svg" height="44" alt="SQLite" title="SQLite">&nbsp;&nbsp;
+  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.18.0/icons/html5/html5-original.svg" height="44" alt="HTML" title="HTML">&nbsp;&nbsp;
+  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.18.0/icons/css3/css3-original.svg" height="44" alt="CSS" title="CSS">&nbsp;&nbsp;
+  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.18.0/icons/javascript/javascript-original.svg" height="44" alt="JavaScript" title="JavaScript">&nbsp;&nbsp;
+  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.18.0/icons/docker/docker-original.svg" height="44" alt="Docker" title="Docker">&nbsp;&nbsp;
+  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.18.0/icons/kubernetes/kubernetes-original.svg" height="44" alt="Kubernetes" title="Kubernetes">&nbsp;&nbsp;
+  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.18.0/icons/githubactions/githubactions-original.svg" height="44" alt="GitHub Actions" title="GitHub Actions">&nbsp;&nbsp;
+  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.18.0/icons/playwright/playwright-original.svg" height="44" alt="Playwright" title="Playwright">
+</p>
+
+| Technology | What it does here |
+| --- | --- |
+| **Python 3.11+** | The whole backend. The rate limiter needs nothing beyond the standard library. |
+| **FastAPI**, Pydantic, Uvicorn | Routes, request validation, error responses and interactive Swagger docs, served by the Uvicorn ASGI server. |
+| **SQLite**, WAL mode | Stores links, visits and quota events. Its write lock keeps the 5-per-minute check exact under concurrent requests. |
+| **HTML, CSS, JavaScript** | The dashboard, with no framework and no build step. |
+| **Docker**, Docker Compose | A non-root image with a health check, and local hosting with a persistent volume. |
+| **Kubernetes**, kind | Deployment, Service and storage manifests, tested on a local kind cluster. |
+| **GitHub Actions** | Runs the tests, the browser checks and the Docker and Kubernetes deployment checks on every push. |
+| **Playwright**, unittest, HTTPX | Browser tests of the dashboard, and API tests against a real SQLite file. |
+
+The brief allowed Flask or FastAPI, and SQLite or PostgreSQL. FastAPI validates requests and generates interactive docs without extra code. SQLite needs no database server, so anyone can run the project with one command. [Limits and next steps](#limits-and-next-steps) covers moving to PostgreSQL.
 
 ## Quick start
 
