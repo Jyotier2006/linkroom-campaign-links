@@ -62,8 +62,8 @@ class Connection:
         self.writer.close()
 
 
-def request(method: str, host: str, path: str, body=None) -> bytes:
-    lines = [f"{method} {path} HTTP/1.1", f"Host: {host}"]
+def request(method: str, host: str, path: str, body=None, headers=()) -> bytes:
+    lines = [f"{method} {path} HTTP/1.1", f"Host: {host}", *headers]
     data = b""
     if body is not None:
         data = json.dumps(body).encode()
@@ -99,10 +99,12 @@ def spread(raw: bytes, total: int, concurrency: int):
     return [(None, [raw] * (share + (i < extra))) for i in range(concurrency)]
 
 
-def summary(name, wall, latencies, statuses):
+def summary(name, wall, latencies, statuses, expected):
     p = statistics.quantiles(latencies, n=100, method="inclusive")
+    unexpected = {code: count for code, count in statuses.items() if code != expected}
     return {"name": name, "count": len(latencies), "rate": len(latencies) / wall,
-            "p50": p[49], "p95": p[94], "p99": p[98], "statuses": statuses}
+            "p50": p[49], "p95": p[94], "p99": p[98], "statuses": statuses,
+            "unexpected": unexpected}
 
 
 def table(runs):
@@ -133,32 +135,36 @@ async def benchmark(base_url: str, total: int, concurrency: int, own_server: boo
             connection.close()
 
     rows = []
+    # Stats need the team key when the server has one, as in scripts/demo.py.
+    key = os.environ.get("TEAM_API_KEY")
+    auth = (f"X-Team-Key: {key}",) if key else ()
 
-    async def scenario(name, raw, head=False, count=total, warmup=200):
+    async def scenario(name, raw, expected, head=False, count=total, warmup=200):
         await measure(base, spread(raw, warmup, concurrency), concurrency, head)
         result = await measure(base, spread(raw, count, concurrency), concurrency, head)
-        rows.append(summary(name, *result))
+        rows.append(summary(name, *result, expected))
         print(f"  done: {name}", file=sys.stderr, flush=True)
 
     code = "bench-" + secrets.token_hex(3)
     if await call("POST", "/api/links", {"url": DESTINATION, "custom_code": code}) != 201:
         raise RuntimeError("Could not create the benchmark link. Is the creation quota free?")
-    await scenario("`GET /health/live`, no database", request("GET", host, "/health/live"))
+    await scenario("`GET /health/live`, no database", request("GET", host, "/health/live"), 200)
     await scenario("`GET /r/{code}`, redirect and record the visit",
-                   request("GET", host, f"/r/{code}"))
+                   request("GET", host, f"/r/{code}"), 302)
     await scenario("`HEAD /r/{code}`, check without recording",
-                   request("HEAD", host, f"/r/{code}"), head=True)
+                   request("HEAD", host, f"/r/{code}"), 302, head=True)
     await scenario(f"Stats for a link with {total + 200:,} visits",
-                   request("GET", host, f"/api/links/{code}/stats"))
+                   request("GET", host, f"/api/links/{code}/stats", headers=auth), 200)
     if own_server:
         await scenario(f"Stats for a link with {SEEDED_VISITS:,} visits",
-                       request("GET", host, "/api/links/seeded/stats"), count=max(total // 4, 100))
+                       request("GET", host, "/api/links/seeded/stats", headers=auth), 200,
+                       count=max(total // 4, 100))
 
     for _ in range(5):  # Use up this address's five creations; the limiter then answers 429.
         if await call("POST", "/api/links", {"url": DESTINATION}) == 429:
             break
     await scenario("`POST /api/links` over the limit, rejected",
-                   request("POST", host, "/api/links", {"url": DESTINATION}))
+                   request("POST", host, "/api/links", {"url": DESTINATION}), 429)
 
     # Visits while a bot keeps hitting the limit: half the connections each.
     half = max(concurrency // 2, 1)
@@ -167,7 +173,9 @@ async def benchmark(base_url: str, total: int, concurrency: int, own_server: boo
     (_, _, rejected), visited = await asyncio.gather(
         measure(base, flood, half), measure(base, visits, half))
     rows.append(summary(f"`GET /r/{{code}}` while {rejected.get(429, 0):,} creations are "
-                          "rejected at the same time", *visited))
+                        "rejected at the same time", *visited, 302))
+    rows[-1]["unexpected"].update(  # The flood itself must have been refused, too.
+        {f"{code} from the flood": count for code, count in rejected.items() if code != 429})
     print("  done: visits during a flood", file=sys.stderr, flush=True)
 
     if own_server:
@@ -176,7 +184,8 @@ async def benchmark(base_url: str, total: int, concurrency: int, own_server: boo
                   [request("POST", host, "/api/links", {"url": DESTINATION})] * 5)
                  for i in range(addresses)]
         result = await measure(base, plans, concurrency)
-        rows.append(summary(f"`POST /api/links`, created from {addresses} addresses", *result))
+        rows.append(summary(f"`POST /api/links`, created from {addresses} addresses", *result,
+                            201))
         print("  done: creations", file=sys.stderr, flush=True)
     return rows
 
@@ -251,6 +260,15 @@ def main():
           f"Python {platform.python_version()} · SQLite {sqlite3.sqlite_version} · "
           f"{medians}{args.concurrency} connections\n")
     print(table(runs))
+    issues = []
+    for results in zip(*runs):
+        wrong = sum((Counter(r["unexpected"]) for r in results), Counter())
+        if wrong:
+            issues.append(f"  {results[0]['name']}: {dict(wrong)}")
+    if issues:
+        sys.exit("\nSome responses had an unexpected status, so these rows don't measure what "
+                 "they say:\n" + "\n".join(issues) + "\nA 401 means the server needs "
+                 "TEAM_API_KEY; a 503 means a request waited too long for the database.")
 
 
 if __name__ == "__main__":

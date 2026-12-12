@@ -611,6 +611,8 @@ python scripts/benchmark.py --runs 3
 
 `python scripts/benchmark.py --base-url http://127.0.0.1:8000` measures an app that is already running, such as the Docker container. It skips the seeded and many-address cases, because it can't add data directly or choose client addresses there.
 
+If `TEAM_API_KEY` is set, stats requests send it. Every row is checked against the status it should return, and the script exits with an error naming any row that got something else, so a row can't quietly time the wrong operation.
+
 ### What the first benchmark run fixed
 
 The first measurements found two problems. Opening a SQLite connection takes about 10 ms on Windows, and every request opened a new one. Writers that arrived together also waited in SQLite's busy handler, whose growing sleeps pushed a few past the 5-second limit. Pooling connections and letting writers take turns on a lock fixed both, and every commit is still flushed to disk:
