@@ -365,3 +365,18 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
         for url in ("http://测试.example/r/idn", "http://XN--0ZWM56D.example/r/idn"):
             with self.subTest(url=url):
                 self.assertEqual((await self.create(url=url, client=client)).status_code, 422)
+
+    async def test_connections_are_reused(self):
+        await self.create("reused")
+        for _ in range(20):
+            self.assertEqual((await self.client.head("/r/reused")).status_code, 302)
+        self.assertEqual(len(self.app.state.database._opened), 1)
+
+    async def test_waiting_for_a_write_turn_is_bounded(self):
+        database = self.app.state.database
+        database.busy_timeout = 0.05
+        with database.transaction(write=True):  # Hold the writer's turn from the test.
+            blocked = await self.create("blocked")
+        self.assertEqual(blocked.status_code, 503)
+        self.assertEqual(blocked.headers["retry-after"], "1")
+        self.assertEqual((await self.create("blocked")).status_code, 201)

@@ -14,7 +14,7 @@ from fastapi.security import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 
 from .config import Settings
-from .database import connect, initialize
+from .database import Database, connect, initialize
 from .errors import CodeGenerationBusy, CodeTaken, CreationLimited, LinkMissing
 from .models import WEB_URL, CreatedLink, CreateLink, LinkStats, normalize_code, site_key
 from .service import LinkService, now_us, random_code
@@ -44,13 +44,17 @@ def create_app(
     code_factory: Callable[[], str] = random_code,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
-    links = LinkService(settings.database, clock, code_factory)
+    database = Database(settings.database)
+    links = LinkService(database, clock, code_factory)
     public_site = site_key(settings.public_base_url)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         initialize(settings.database)
-        yield
+        try:
+            yield
+        finally:
+            database.close()
 
     app = FastAPI(
         title="Linkroom API",
@@ -60,6 +64,7 @@ def create_app(
         redoc_url=None,
         description="Campaign short links and UTC visit analytics.",
     )
+    app.state.database = database  # For tests and diagnostics.
     app.mount("/assets", StaticFiles(directory=ASSETS), name="assets")
     swagger_files = files("swagger_ui").joinpath("static")
     app.mount("/swagger-assets", StaticFiles(directory=str(swagger_files)), name="swagger-assets")

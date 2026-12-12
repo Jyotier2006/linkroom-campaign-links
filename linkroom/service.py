@@ -5,10 +5,9 @@ import string
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
 
 from . import limiter
-from .database import transaction
+from .database import Database
 from .errors import CodeGenerationBusy, CodeTaken, LinkMissing
 
 MICROS_PER_DAY = 86_400 * limiter.SECOND
@@ -33,7 +32,7 @@ def as_utc(micros: int) -> str:
 class LinkService:
     def __init__(
         self,
-        database: Path,
+        database: Database,
         clock: Callable[[], int] = now_us,
         code_factory: Callable[[], str] = random_code,
     ):
@@ -43,7 +42,7 @@ class LinkService:
 
     def create(self, destination: str, custom_code: str | None, client_ip: str) -> dict:
         client = limiter.client_key(client_ip)
-        with transaction(self.database, write=True) as db:
+        with self.database.transaction(write=True) as db:
             now = self.clock()  # Read the time after acquiring the writer lock.
             limiter.check_allowance(db, client, now)
             limiter.record(db, limiter.ATTEMPTS, client, now)
@@ -72,7 +71,7 @@ class LinkService:
 
     def open(self, code: str) -> str:
         """Record one visit and return the destination."""
-        with transaction(self.database, write=True) as db:
+        with self.database.transaction(write=True) as db:
             destination = self._destination(db, code)
             db.execute(
                 "INSERT INTO visits (link_code, visited_us) VALUES (?, ?)", (code, self.clock())
@@ -81,7 +80,7 @@ class LinkService:
 
     def peek(self, code: str) -> str:
         """Return the destination without recording a visit."""
-        with transaction(self.database) as db:
+        with self.database.transaction() as db:
             return self._destination(db, code)
 
     @staticmethod
@@ -93,7 +92,7 @@ class LinkService:
 
     def stats(self, code: str) -> dict:
         # All three aggregates and the link are read from the same snapshot.
-        with transaction(self.database) as db:
+        with self.database.transaction() as db:
             link = db.execute("SELECT * FROM links WHERE code = ?", (code,)).fetchone()
             if link is None:
                 raise LinkMissing

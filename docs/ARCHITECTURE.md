@@ -10,9 +10,9 @@ This document explains how Linkroom keeps its data correct under concurrent requ
 | `models.py` | Request and response shapes, URL validation, code normalization, site comparison | No | No |
 | `service.py` | One method per use case, each wrapped in one transaction | No | Yes |
 | `limiter.py` | Quota rules, retry timing, client identity | No | Yes |
-| `database.py` | Connections, schema, `BEGIN`, `COMMIT`, `ROLLBACK` | No | Yes |
+| `database.py` | Connection pool, writer turns, schema, `BEGIN`, `COMMIT`, `ROLLBACK` | No | Yes |
 
-Each request opens its own short-lived SQLite connection. Route handlers are plain `def` functions, so FastAPI runs them in a thread pool and blocking SQLite calls never stall the event loop. Time and code generation are passed into `LinkService`, which lets tests move the clock by single microseconds and force code collisions.
+Each request borrows a connection from a small pool and returns it afterwards. Opening a SQLite connection takes about 10 ms on Windows, far longer than a transaction, so reusing them is the largest single speed-up (see [benchmarks](../README.md#benchmarks)). Route handlers are plain `def` functions, so FastAPI runs them in a thread pool and blocking SQLite calls never stall the event loop. Time and code generation are passed into `LinkService`, which lets tests move the clock by single microseconds and force code collisions.
 
 ## Data model
 
@@ -31,7 +31,7 @@ The schema uses `CREATE … IF NOT EXISTS`, so a database created by an older ve
 
 1. FastAPI validates the body with Pydantic. Custom codes are lowercased first, so `Winter-Sale` becomes `winter-sale`. Invalid input returns `422` and never touches the database.
 2. `main.py` compares the destination's site (host plus port, with international names in punycode, spellings such as `0x7f.0.0.1` resolved, loopback addresses merged, and ports 80 and 443 treated as one) against `PUBLIC_BASE_URL` and the `Host` the request arrived on. A match returns `422`, because the link would redirect to itself.
-3. `LinkService.create` opens `BEGIN IMMEDIATE`, which takes SQLite's writer lock, and only then reads the clock.
+3. `LinkService.create` waits for this process's writer turn, opens `BEGIN IMMEDIATE`, which takes SQLite's writer lock, and only then reads the clock.
 4. `limiter.check_allowance` reads at most 5 or 30 recent rows for the client from each quota table. If either quota is full, it raises `CreationLimited` with the longer of the waits, rounded up to whole seconds. The transaction rolls back, so a refused request records nothing.
 5. The attempt is recorded. The insert uses `ON CONFLICT(code) DO NOTHING`.
    - **Inserted:** the creation is recorded and everything commits together. The response is `201`.
@@ -73,7 +73,7 @@ A visit is counted when the server records it, even if the destination page late
 
 ## Trade-offs
 
-- **SQLite.** It needs no database server and runs anywhere. All writes share one lock, which is fine for an internal tool. Busy connections wait up to 5 seconds and then return `503` with `Retry-After: 1`.
+- **SQLite.** It needs no database server and runs anywhere. All writes share one lock, which is fine for an internal tool. Writers in one process take turns on a Python lock, so they don't fall back on SQLite's busy handler, whose growing sleeps once left some requests waiting over a second. A request that waits more than 5 seconds for its turn, or for another process holding the file, gets `503` with `Retry-After: 1`. Every commit is still flushed to disk (`synchronous=FULL`). In a test on the same machine, `synchronous=NORMAL` made redirects up to 1.8 times faster, but the last commits could then be lost on a power cut.
 - **Per-IP identity.** People behind one office gateway share a quota. The app ignores forwarded headers by default. Behind a trusted proxy, enable uvicorn's proxy headers only for that proxy's address.
 - **Insights access.** Anyone who knows a code can read its stats unless `TEAM_API_KEY` is set. A multi-team product would need user accounts and per-link ownership.
 - **Public URL.** Short links are built from the configured `PUBLIC_BASE_URL`, not from the request's `Host` header, which a client can set to anything. It is converted to its ASCII form at startup, so an international domain such as `bücher.example` becomes `xn--bcher-kva.example`. A `Location` header must be ASCII, and a non-ASCII one used to fail after the link was already saved.
