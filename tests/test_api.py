@@ -272,11 +272,18 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
             "https://example.org/app",
             "https://example.org/?id=1",
             "https://example.org/#hash",
+            "http://xn--a.example",  # Not valid punycode.
         ):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 Settings(public_base_url=value)
         with patch.dict(os.environ, {"PUBLIC_BASE_URL": "https://example.org/"}):
             self.assertEqual(Settings.from_env().public_base_url, "https://example.org")
+        for value, origin in (
+            ("https://Bücher.example:443/", "https://xn--bcher-kva.example"),
+            ("http://测试.example:8000", "http://xn--0zwm56d.example:8000"),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(Settings(public_base_url=value).public_base_url, origin)
 
     async def test_codes_are_case_insensitive(self):
         created = await self.create("Winter-Sale")
@@ -306,6 +313,8 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
             "http://[::1]:8000/r/loop",
             "http://0.0.0.0:8000/r/loop",
             "http://app.localhost:8000/",
+            "http://0x7f.0.0.1:8000/r/loop",  # 127.0.0.1 written in hex.
+            "http://2130706433:8000/r/loop",  # 127.0.0.1 as one decimal number.
         ):
             with self.subTest(url=url):
                 response = await self.create(url=url, client=client)
@@ -345,3 +354,14 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client_key("::ffff:192.0.2.1"), "192.0.2.1")
         self.assertEqual(client_key("2001:db8::abcd:1"), "2001:db8::/64")
         self.assertEqual(client_key("testclient"), "testclient")
+
+    async def test_international_public_origin_creates_valid_links(self):
+        idn = Settings(self.settings.database, "http://测试.example")
+        client = await self.client_for(await self.application(settings=idn))
+        created = await self.create("idn", client=client)
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.headers["location"], "http://xn--0zwm56d.example/r/idn")
+        self.assertEqual(created.json()["short_url"], created.headers["location"])
+        for url in ("http://测试.example/r/idn", "http://XN--0ZWM56D.example/r/idn"):
+            with self.subTest(url=url):
+                self.assertEqual((await self.create(url=url, client=client)).status_code, 422)

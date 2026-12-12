@@ -5,6 +5,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .models import WEB_URL
+
+ORIGIN_HELP = "PUBLIC_BASE_URL must be an HTTP(S) origin, such as http://localhost:8000"
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -23,11 +27,15 @@ class Settings:
             or url.fragment
             or url.path.strip("/")
         ):
-            raise ValueError(
-                "PUBLIC_BASE_URL must be an HTTP(S) origin, such as http://localhost:8000"
-            )
-        _ = url.port  # Reject malformed ports at startup.
-        object.__setattr__(self, "public_base_url", self.public_base_url.rstrip("/"))
+            raise ValueError(ORIGIN_HELP)
+        try:
+            _ = url.port  # Reject malformed ports at startup.
+            # Short links go into Location headers, which must be ASCII. Store the form browsers
+            # use: a punycode host (bücher.example is xn--bcher-kva.example), lowercase, no :443.
+            origin = str(WEB_URL.validate_python(self.public_base_url)).rstrip("/")
+        except ValueError:
+            raise ValueError(ORIGIN_HELP) from None
+        object.__setattr__(self, "public_base_url", origin)
 
     @classmethod
     def from_env(cls) -> "Settings":

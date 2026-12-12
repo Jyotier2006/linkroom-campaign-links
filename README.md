@@ -404,7 +404,7 @@ A new link has `total_clicks: 0`, `last_accessed_at: null`, an empty `recent_acc
 | Custom code already exists, in any letter case | `409`, and the original link is unchanged |
 | `Winter-Sale` as a custom code | Saved as `winter-sale`. `/r/WINTER-SALE` and `/r/winter-sale` both work. |
 | `example.com`, `ftp://…`, `javascript:…`, `https://user:pass@…`, spaces, port `65536` | `422` with a readable message |
-| Destination on Linkroom's own host, such as `http://localhost:8000/r/loop` | `422`. A link to itself would loop forever and count a click on every hop. `localhost`, `127.0.0.1`, `[::1]` and `0.0.0.0` are treated as the same host. |
+| Destination on Linkroom's own host, such as `http://localhost:8000/r/loop` | `422`. A link to itself would loop forever and count a click on every hop. `localhost`, `127.0.0.1`, `[::1]`, `0.0.0.0` and other spellings of an address, such as `0x7f.0.0.1`, are treated as the same host. |
 | Generated code collides with an existing one | Retried with a new random code, up to 12 times, then `503` |
 | Sixth creation within 60 seconds | `429` with `Retry-After`. Redirects and stats keep working. |
 | 31st attempt within 60 seconds, for example repeated duplicates | `429` with `"limit": "attempts"` |
@@ -415,6 +415,7 @@ A new link has `total_clicks: 0`, `last_accessed_at: null`, an empty `recent_acc
 | Reading stats | Never counts as a visit |
 | Trailing slash, `/r/winter-sale/` | `307` to `/r/winter-sale` |
 | International domain, `https://bücher.example` | Stored exactly as typed. The redirect header uses the punycode form. |
+| Linkroom itself on an international domain, such as `PUBLIC_BASE_URL=https://bücher.example` | Short links use the punycode form, `https://xn--bcher-kva.example/r/…`, which is valid in every `Location` header. |
 | Database busy for more than 5 seconds | `503` with `Retry-After: 1` instead of hanging |
 | Process, container or pod restart | Links, visits and active quotas persist |
 
@@ -533,7 +534,7 @@ To protect insights with a team key, run `kubectl -n linkroom create secret gene
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PUBLIC_BASE_URL` | `http://localhost:8000` | The origin used to build short links. It must be an `http(s)` origin with no path. It also defines which destinations count as Linkroom itself. |
+| `PUBLIC_BASE_URL` | `http://localhost:8000` | The origin used to build short links. It must be an `http(s)` origin with no path. An international domain is stored in its punycode form, as browsers use it. It also defines which destinations count as Linkroom itself. |
 | `DATABASE_PATH` | `data/linkroom.sqlite3` (Python), `/data/linkroom.sqlite3` (containers) | The SQLite file. Its folder must be writable. |
 | `TEAM_API_KEY` | empty | When set, the stats endpoint requires a matching `X-Team-Key` header. The dashboard asks for it. Creation and redirects stay open. |
 
@@ -553,7 +554,7 @@ To protect insights with a team key, run `kubectl -n linkroom create secret gene
 ## Testing and CI
 
 ```sh
-python -m unittest discover -v     # 25 API and integration tests on a real SQLite file
+python -m unittest discover -v     # 26 API and integration tests on a real SQLite file
 python scripts/demo.py             # live HTTP walkthrough on a temporary server
 ```
 
@@ -591,7 +592,7 @@ linkroom-campaign-links/
 │   ├── errors.py          # domain errors, mapped to HTTP codes in main.py
 │   └── static/            # dashboard: index.html, app.css, app.js, mark.svg
 ├── tests/
-│   ├── test_api.py        # 25 API and integration tests
+│   ├── test_api.py        # 26 API and integration tests
 │   └── browser_flow.py    # optional Playwright dashboard test
 ├── scripts/demo.py        # repeatable live walkthrough and persistence receipts
 ├── deploy/k8s/            # Namespace, Deployment, Service, PVC, Kustomization

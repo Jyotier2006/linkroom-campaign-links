@@ -30,7 +30,7 @@ The schema uses `CREATE … IF NOT EXISTS`, so a database created by an older ve
 ## Creating a link
 
 1. FastAPI validates the body with Pydantic. Custom codes are lowercased first, so `Winter-Sale` becomes `winter-sale`. Invalid input returns `422` and never touches the database.
-2. `main.py` compares the destination's site (host plus port, with loopback spellings merged and ports 80 and 443 treated as one) against `PUBLIC_BASE_URL` and the `Host` the request arrived on. A match returns `422`, because the link would redirect to itself.
+2. `main.py` compares the destination's site (host plus port, with international names in punycode, spellings such as `0x7f.0.0.1` resolved, loopback addresses merged, and ports 80 and 443 treated as one) against `PUBLIC_BASE_URL` and the `Host` the request arrived on. A match returns `422`, because the link would redirect to itself.
 3. `LinkService.create` opens `BEGIN IMMEDIATE`, which takes SQLite's writer lock, and only then reads the clock.
 4. `limiter.check_allowance` reads at most 5 or 30 recent rows for the client from each quota table. If either quota is full, it raises `CreationLimited` with the longer of the waits, rounded up to whole seconds. The transaction rolls back, so a refused request records nothing.
 5. The attempt is recorded. The insert uses `ON CONFLICT(code) DO NOTHING`.
@@ -76,5 +76,5 @@ A visit is counted when the server records it, even if the destination page late
 - **SQLite.** It needs no database server and runs anywhere. All writes share one lock, which is fine for an internal tool. Busy connections wait up to 5 seconds and then return `503` with `Retry-After: 1`.
 - **Per-IP identity.** People behind one office gateway share a quota. The app ignores forwarded headers by default. Behind a trusted proxy, enable uvicorn's proxy headers only for that proxy's address.
 - **Insights access.** Anyone who knows a code can read its stats unless `TEAM_API_KEY` is set. A multi-team product would need user accounts and per-link ownership.
-- **Public URL.** Short links are built from the configured `PUBLIC_BASE_URL`, not from the request's `Host` header, which a client can set to anything.
+- **Public URL.** Short links are built from the configured `PUBLIC_BASE_URL`, not from the request's `Host` header, which a client can set to anything. It is converted to its ASCII form at startup, so an international domain such as `bücher.example` becomes `xn--bcher-kva.example`. A `Location` header must be ASCII, and a non-ASCII one used to fail after the link was already saved.
 - **Scaling out.** Several replicas on several nodes would need PostgreSQL for links, visits and quotas. The per-client quota check would still need to be serialized, for example with `SELECT … FOR UPDATE` on a per-client row or an advisory lock. Changing the database alone doesn't remove the last-slot race.

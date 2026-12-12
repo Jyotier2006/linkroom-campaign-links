@@ -22,13 +22,23 @@ def normalize_code(value: str) -> str:
     return value.lower() if value.isascii() else value
 
 
-def site_key(url: str) -> tuple[str, int]:
-    """Identify the server a URL reaches: host and port, with loopback spellings merged.
+def canonical_host(host: str) -> str:
+    """Spell a host the way browsers resolve it: punycode names, dotted-decimal IPv4."""
+    literal = f"[{host}]" if ":" in host else host
+    try:
+        return (WEB_URL.validate_python(f"http://{literal}/").host or host).strip("[]")
+    except ValueError:
+        return host  # A malformed name can't be this service's host; compare it as written.
 
-    Ports 80 and 443 count as one site, so http://host and https://host match.
+
+def site_key(url: str) -> tuple[str, int]:
+    """Identify the server a URL reaches: host and port, with spellings of one host merged.
+
+    International names compare in punycode, 0x7f.0.0.1 is 127.0.0.1, every loopback address
+    counts as localhost, and ports 80 and 443 count as one site.
     """
     parts = urlsplit(url)
-    host = (parts.hostname or "").rstrip(".")
+    host = canonical_host((parts.hostname or "").rstrip("."))
     try:
         address = ipaddress.ip_address(host)
         if address.is_loopback or address.is_unspecified:
