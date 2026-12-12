@@ -205,7 +205,7 @@ Each layer has one job. Routes translate HTTP into function calls and errors int
 flowchart TD
     A["POST /api/links"] --> B{"Valid body?<br/>http/https URL,<br/>code pattern"}
     B -->|no| R422["422 Unprocessable"]
-    B -->|yes| C{"Destination is<br/>Linkroom itself?"}
+    B -->|yes| C{"Destination is a<br/>Linkroom short link?"}
     C -->|yes| R422b["422 Cannot point back"]
     C -->|no| T["BEGIN IMMEDIATE<br/>take the writer lock, read the clock"]
     T --> Q{"Attempt quota or<br/>creation quota full?"}
@@ -410,7 +410,8 @@ A new link has `total_clicks: 0`, `last_accessed_at: null`, an empty `recent_acc
 | Custom code already exists, in any letter case | `409`, and the original link is unchanged |
 | `Winter-Sale` as a custom code | Saved as `winter-sale`. `/r/WINTER-SALE` and `/r/winter-sale` both work. |
 | `example.com`, `ftp://…`, `javascript:…`, `https://user:pass@…`, spaces, port `65536` | `422` with a readable message |
-| Destination on Linkroom's own host, such as `http://localhost:8000/r/loop` | `422`. A link to itself would loop forever and count a click on every hop. `localhost`, `127.0.0.1`, `[::1]`, `0.0.0.0` and other spellings of an address, such as `0x7f.0.0.1`, are treated as the same host. |
+| Destination that is another short link on Linkroom's host, such as `http://localhost:8000/r/loop` | `422`. It would loop forever and count a click on every hop. Other spellings are caught too: `127.0.0.1`, `[::1]` or `0x7f.0.0.1` for the host, and `/%72/loop`, `/docs/../r/loop` or `//r/loop` for the path. |
+| Destination that is another page on Linkroom's host, such as `/docs` | Allowed, because only `/r/` paths redirect. A landing page on a shared domain works. |
 | Generated code collides with an existing one | Retried with a new random code, up to 12 times, then `503` |
 | Sixth creation within 60 seconds | `429` with `Retry-After`. Redirects and stats keep working. |
 | 31st attempt within 60 seconds, for example repeated duplicates | `429` with `"limit": "attempts"` |
@@ -540,7 +541,7 @@ To protect insights with a team key, run `kubectl -n linkroom create secret gene
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PUBLIC_BASE_URL` | `http://localhost:8000` | The origin used to build short links. It must be an `http(s)` origin with no path. An international domain is stored in its punycode form, as browsers use it. It also defines which destinations count as Linkroom itself. |
+| `PUBLIC_BASE_URL` | `http://localhost:8000` | The origin used to build short links. It must be an `http(s)` origin with no path. An international domain is stored in its punycode form, as browsers use it. It also tells the API which destinations would be its own short links. |
 | `DATABASE_PATH` | `data/linkroom.sqlite3` (Python), `/data/linkroom.sqlite3` (containers) | The SQLite file. Its folder must be writable. |
 | `TEAM_API_KEY` | empty | When set, the stats endpoint requires a matching `X-Team-Key` header. The dashboard asks for it. Creation and redirects stay open. |
 

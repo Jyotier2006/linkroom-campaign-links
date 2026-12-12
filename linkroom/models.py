@@ -1,8 +1,10 @@
 """The public API contract. Preserve the submitted campaign URL for analytics."""
 
 import ipaddress
+import posixpath
+import re
 from typing import Annotated
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from pydantic import (
     AnyHttpUrl,
@@ -49,6 +51,15 @@ def site_key(url: str) -> tuple[str, int]:
             host = "localhost"
     port = parts.port or 0
     return host, 0 if port in (0, 80, 443) else port
+
+
+def loops_back(url: str, own_sites: set[tuple[str, int]]) -> bool:
+    """Whether opening a URL would reach one of this service's short links, and so loop."""
+    if site_key(url) not in own_sites:
+        return False
+    # Clients and proxies decode %72 to r, resolve "." and "..", and merge "//" before routing.
+    path = posixpath.normpath(re.sub(r"/+", "/", unquote(urlsplit(url).path)) or "/").lower()
+    return path == "/r" or path.startswith("/r/")
 
 
 class CreateLink(BaseModel):

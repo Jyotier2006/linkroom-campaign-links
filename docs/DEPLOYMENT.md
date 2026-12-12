@@ -4,7 +4,7 @@
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
-| `PUBLIC_BASE_URL` | `http://localhost:8000` | Public HTTP(S) origin used in returned short links. Omit paths and query strings. An international domain is stored in its punycode form. Destinations on this site are rejected, so links can't loop back to Linkroom. |
+| `PUBLIC_BASE_URL` | `http://localhost:8000` | Public HTTP(S) origin used in returned short links. Omit paths and query strings. An international domain is stored in its punycode form. Short-link URLs on this site are rejected as destinations, so links can't loop. |
 | `DATABASE_PATH` | `data/linkroom.sqlite3` in Python, `/data/linkroom.sqlite3` in containers | SQLite file. Its parent must be writable so SQLite can create its WAL and shared-memory files. |
 | `TEAM_API_KEY` | Empty | When set, every stats request requires an exact `X-Team-Key` value. Creation and redirects remain available. |
 

@@ -316,23 +316,31 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
         client = await self.client_for(await self.application(settings=local))
         for url in (
             "http://localhost:8000/r/loop",
-            "https://LOCALHOST.:8000/",
+            "https://LOCALHOST.:8000/r/loop",
             "http://127.0.0.1:8000/r/loop",
             "http://[::1]:8000/r/loop",
             "http://0.0.0.0:8000/r/loop",
-            "http://app.localhost:8000/",
+            "http://app.localhost:8000/r/loop",
             "http://0x7f.0.0.1:8000/r/loop",  # 127.0.0.1 written in hex.
             "http://2130706433:8000/r/loop",  # 127.0.0.1 as one decimal number.
+            "http://localhost:8000/%72/loop",  # %72 is r.
+            "http://localhost:8000/docs/../r/loop",
+            "http://localhost:8000//r/loop",
+            "http://localhost:8000/r/loop/",
         ):
             with self.subTest(url=url):
                 response = await self.create(url=url, client=client)
                 self.assertEqual(response.status_code, 422)
                 self.assertIn("cannot point back", response.json()["detail"])
+        # Other pages on the same host can't loop, so they are allowed.
+        for url in ("http://localhost:8000/docs", "http://localhost:8000/?code=winter"):
+            with self.subTest(url=url):
+                self.assertEqual((await self.create(url=url, client=client)).status_code, 201)
         # Another port is another site, and standard ports on the public host are one site.
-        other_port = await self.create(url="http://localhost:3000/", client=client)
+        other_port = await self.create(url="http://localhost:3000/r/x", client=client)
         self.assertEqual(other_port.status_code, 201)
         self.assertEqual((await self.create(url="http://links.example/r/x")).status_code, 422)
-        self.assertEqual((await self.create(url="https://links.example.org/")).status_code, 201)
+        self.assertEqual((await self.create(url="https://links.example.org/r/x")).status_code, 201)
 
     async def test_failed_attempts_have_their_own_limit(self):
         self.assertEqual((await self.create("taken")).status_code, 201)
@@ -390,7 +398,8 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.create("blocked")).status_code, 201)
 
     async def test_short_links_open_for_every_spelling_of_the_origin(self):
-        for i, base in enumerate(("http://testserver/", "http://testserver?", "http://testserver#")):
+        spellings = ("http://testserver/", "http://testserver?", "http://testserver#")
+        for i, base in enumerate(spellings):
             with self.subTest(base=base):
                 client = await self.client_for(
                     await self.application(settings=Settings(self.settings.database, base))

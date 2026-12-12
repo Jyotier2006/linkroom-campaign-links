@@ -30,7 +30,7 @@ The schema uses `CREATE … IF NOT EXISTS`, so a database created by an older ve
 ## Creating a link
 
 1. FastAPI validates the body with Pydantic. Custom codes are lowercased first, so `Winter-Sale` becomes `winter-sale`. Invalid input returns `422` and never touches the database.
-2. `main.py` compares the destination's site (host plus port, with international names in punycode, spellings such as `0x7f.0.0.1` resolved, loopback addresses merged, and ports 80 and 443 treated as one) against `PUBLIC_BASE_URL` and the `Host` the request arrived on. A match returns `422`, because the link would redirect to itself.
+2. `main.py` compares the destination's site (host plus port, with international names in punycode, spellings such as `0x7f.0.0.1` resolved, loopback addresses merged, and ports 80 and 443 treated as one) against `PUBLIC_BASE_URL` and the `Host` the request arrived on. On a match, it normalizes the path the way clients and proxies do before routing: it decodes `%72` to `r`, resolves `.` and `..`, and merges `//`. If the result is a short-link path under `/r/`, it returns `422`, because the link would redirect to itself. Other pages on the same host, such as `/docs`, are allowed.
 3. `LinkService.create` waits for this process's writer turn, opens `BEGIN IMMEDIATE`, which takes SQLite's writer lock, and only then reads the clock.
 4. `limiter.check_allowance` reads at most 5 or 30 recent rows for the client from each quota table. If either quota is full, it raises `CreationLimited` with the longer of the waits, rounded up to whole seconds. The transaction rolls back, so a refused request records nothing.
 5. The attempt is recorded. The insert uses `ON CONFLICT(code) DO NOTHING`.

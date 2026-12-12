@@ -16,7 +16,15 @@ from fastapi.staticfiles import StaticFiles
 from .config import Settings
 from .database import Database, connect, initialize
 from .errors import CodeGenerationBusy, CodeTaken, CreationLimited, LinkMissing
-from .models import WEB_URL, CreatedLink, CreateLink, LinkStats, normalize_code, site_key
+from .models import (
+    WEB_URL,
+    CreatedLink,
+    CreateLink,
+    LinkStats,
+    loops_back,
+    normalize_code,
+    site_key,
+)
 from .service import LinkService, now_us, random_code
 
 ASSETS = Path(__file__).with_name("static")
@@ -123,7 +131,7 @@ def create_app(
         tags=["Links"],
         responses={
             409: {"description": "Custom code already used"},
-            422: {"description": "Invalid input, or a link back to this service"},
+            422: {"description": "Invalid input, or a link to another short link here"},
             429: {"description": "Creation or attempt quota used up. See Retry-After."},
             503: {"description": "Temporary storage or code-allocation failure"},
         },
@@ -135,9 +143,10 @@ def create_app(
         """
         if request.client is None:
             return problem(503, "Client address unavailable.")
-        # A link back to this service would redirect to itself and inflate its own clicks.
-        if site_key(payload.url) in {public_site, site_key(str(request.base_url))}:
-            return problem(422, "A short link cannot point back to Linkroom itself.")
+        # A link to another short link here would loop forever, counting a click on every hop.
+        # Other pages on this host, such as /docs, are fine.
+        if loops_back(payload.url, {public_site, site_key(str(request.base_url))}):
+            return problem(422, "A short link cannot point back to a Linkroom short link.")
         record = with_short_url(links.create(payload.url, payload.custom_code, request.client.host))
         response.headers["Location"] = record["short_url"]
         response.headers.update(NO_STORE)
