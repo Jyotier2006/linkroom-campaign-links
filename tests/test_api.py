@@ -281,6 +281,10 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
         for value, origin in (
             ("https://Bücher.example:443/", "https://xn--bcher-kva.example"),
             ("http://测试.example:8000", "http://xn--0zwm56d.example:8000"),
+            ("https://links.example?", "https://links.example"),
+            ("https://links.example/#", "https://links.example"),
+            ("http://links.example:80/?", "http://links.example"),
+            ("http://[::1]:8000", "http://[::1]:8000"),
         ):
             with self.subTest(value=value):
                 self.assertEqual(Settings(public_base_url=value).public_base_url, origin)
@@ -380,3 +384,15 @@ class LinkroomTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(blocked.status_code, 503)
         self.assertEqual(blocked.headers["retry-after"], "1")
         self.assertEqual((await self.create("blocked")).status_code, 201)
+
+    async def test_short_links_open_for_every_spelling_of_the_origin(self):
+        for i, base in enumerate(("http://testserver/", "http://testserver?", "http://testserver#")):
+            with self.subTest(base=base):
+                client = await self.client_for(
+                    await self.application(settings=Settings(self.settings.database, base))
+                )
+                created = await self.create(f"origin-{i}", client=client)
+                self.assertEqual(created.json()["short_url"], f"http://testserver/r/origin-{i}")
+                opened = await client.get(created.json()["short_url"])
+                self.assertEqual(opened.status_code, 302)
+                self.assertEqual(opened.headers["location"], DESTINATION)

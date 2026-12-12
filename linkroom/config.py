@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from .models import WEB_URL
 
 ORIGIN_HELP = "PUBLIC_BASE_URL must be an HTTP(S) origin, such as http://localhost:8000"
+DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 @dataclass(frozen=True)
@@ -30,11 +31,15 @@ class Settings:
             raise ValueError(ORIGIN_HELP)
         try:
             _ = url.port  # Reject malformed ports at startup.
-            # Short links go into Location headers, which must be ASCII. Store the form browsers
-            # use: a punycode host (bücher.example is xn--bcher-kva.example), lowercase, no :443.
-            origin = str(WEB_URL.validate_python(self.public_base_url)).rstrip("/")
+            parsed = WEB_URL.validate_python(self.public_base_url)
         except ValueError:
             raise ValueError(ORIGIN_HELP) from None
+        # Rebuild the origin from its parts, so nothing else, not even a bare "?" or "#", can
+        # reach a short link. Location headers must be ASCII, so the host is in the punycode
+        # form browsers use: bücher.example becomes xn--bcher-kva.example.
+        origin = f"{parsed.scheme}://{parsed.host}"
+        if parsed.port != DEFAULT_PORTS[parsed.scheme]:
+            origin += f":{parsed.port}"
         object.__setattr__(self, "public_base_url", origin)
 
     @classmethod
