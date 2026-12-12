@@ -58,6 +58,18 @@ The 4-minute 23-second recording shows the dashboard and API, the quota countdow
 | Unknown links get a proper response | `404` with a JSON message. Nothing is recorded. |
 | Insights per code | `GET /api/links/{code}/stats` returns the original URL, creation time, total clicks, last access, the 10 latest timestamps and a 7-day UTC chart. |
 
+### How the brief was read
+
+Where the brief left room for interpretation, these are the choices made:
+
+- **"5 links per minute"** means at most 5 in any rolling 60 seconds, not per clock minute.
+- **"A valid web URL"** is an absolute `http` or `https` URL with a host. Other schemes, embedded usernames or passwords, spaces and invalid ports are rejected.
+- **"A single client"** is the connecting IP address. IPv6 addresses are grouped by /64, because one household or server usually owns a whole /64.
+- **A visit** is a successful `GET` of a short link. `HEAD` requests and stats lookups don't count, but link-preview bots that send a `GET` do.
+- **"Recent access timestamps"** are the 10 latest opens, in UTC.
+- **Only links actually created** use the 5-per-minute quota. Failed attempts, such as taken names, have a separate limit of 30 per minute.
+- **Short codes ignore letter case**, so `Winter-Sale` and `winter-sale` are the same link.
+
 ## Tech stack
 
 <p align="center">
