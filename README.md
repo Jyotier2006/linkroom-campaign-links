@@ -309,6 +309,19 @@ erDiagram
 - Times are stored as integer microseconds, so ordering is exact. The API returns RFC 3339 UTC strings such as `2026-12-12T09:30:00.123456Z`.
 - Expired quota rows are deleted as new ones are written, so the quota tables stay small. Visitor IPs are never stored.
 
+### Cost per request
+
+With *n* rows in a table and *k* visits for one link:
+
+| Request | Database work | Cost |
+| --- | --- | --- |
+| Create a link | Read up to 5 and 30 recent quota events by index, then insert the link and two events | O(log&nbsp;n) |
+| Open a link (`GET`) | Look up the code by primary key and insert one visit | O(log&nbsp;n) |
+| Check a link (`HEAD`) | Look up the code by primary key | O(log&nbsp;n) |
+| Read stats | Count the link's visits, read the latest 10 and total the last 7 days | O(log&nbsp;n&nbsp;+&nbsp;k) |
+
+The creation limit depends only on the 5th most recent creation. If it happened less than 60 seconds ago, the client must wait until it leaves the window, rounded up to whole seconds. For links with millions of visits, a stored counter would make stats O(1); see [next steps](#limits-and-next-steps).
+
 ## API reference
 
 | Method and path | Success | Other responses |
