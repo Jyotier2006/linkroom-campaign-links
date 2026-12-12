@@ -561,7 +561,7 @@ To protect insights with a team key, run `kubectl -n linkroom create secret gene
 ## Testing and CI
 
 ```sh
-python -m unittest discover -v     # 29 API and integration tests on a real SQLite file
+python -m unittest discover -v     # 30 tests: the API on a real SQLite file, plus the scripts
 python scripts/demo.py             # live HTTP walkthrough on a temporary server
 ```
 
@@ -609,7 +609,7 @@ python scripts/benchmark.py --runs 3
 - **Stats grow with a link's visits.** At 100,000 visits a stats request takes 35 ms at the median, as the [cost table](#cost-per-request) predicts. A stored counter would make it constant.
 - **Latency is mostly queueing.** Sixteen connections send at once, so a request spends most of its time waiting for its turn.
 
-`python scripts/benchmark.py --base-url http://127.0.0.1:8000` measures an app that is already running, such as the Docker container. It skips the seeded and many-address cases, because it can't add data directly or choose client addresses there.
+`python scripts/benchmark.py --base-url http://127.0.0.1:8000` measures an app that is already running, such as the Docker container. It skips the seeded and many-address cases, because it can't add data directly or choose client addresses there. It accepts only a plain `http://` origin: the client has no HTTPS support, so it refuses rather than send requests, or a team key, unencrypted.
 
 If `TEAM_API_KEY` is set, stats requests send it. Every row is checked against the status it should return, and the script exits with an error naming any row that got something else, so a row can't quietly time the wrong operation.
 
@@ -641,6 +641,7 @@ linkroom-campaign-links/
 │   └── static/            # dashboard: index.html, app.css, app.js, mark.svg
 ├── tests/
 │   ├── test_api.py        # 29 API and integration tests
+│   ├── test_scripts.py    # the benchmark's --base-url check
 │   └── browser_flow.py    # optional Playwright dashboard test
 ├── scripts/
 │   ├── demo.py            # repeatable live walkthrough and persistence receipts

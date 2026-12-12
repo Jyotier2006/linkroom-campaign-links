@@ -235,6 +235,34 @@ def server():
             process.wait(timeout=10)
 
 
+def http_origin(value: str) -> str:
+    """Check --base-url. The client speaks plain HTTP only, and it may send the team key."""
+    parts = urlsplit(value)
+    try:
+        _ = parts.port  # Raises on a malformed port.
+    except ValueError:
+        parts = None
+    if parts is not None and parts.scheme == "https":
+        raise argparse.ArgumentTypeError(
+            "HTTPS isn't supported. The client would send requests, and any team key, "
+            "unencrypted, so it refuses. Use a plain http:// origin."
+        )
+    if (
+        parts is None
+        or parts.scheme != "http"
+        or not parts.hostname
+        or parts.username is not None
+        or parts.path.strip("/")
+        or parts.query
+        or parts.fragment
+    ):
+        raise argparse.ArgumentTypeError(
+            "use a plain http:// origin with no path or credentials, such as "
+            "http://127.0.0.1:8000"
+        )
+    return f"http://{parts.netloc}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--requests", type=int, default=2000,
@@ -243,8 +271,9 @@ def main():
                         help="connections sending requests at once (default 16)")
     parser.add_argument("--runs", type=int, default=1,
                         help="repeat everything on a fresh server and report medians (default 1)")
-    parser.add_argument("--base-url", help="measure a running app instead, for example "
-                        "http://127.0.0.1:8000; skips the seeded and many-address cases")
+    parser.add_argument("--base-url", type=http_origin,
+                        help="measure a running app at this plain http:// origin instead, for "
+                        "example http://127.0.0.1:8000; skips the seeded and many-address cases")
     args = parser.parse_args()
     if args.requests < 100 or args.concurrency < 1 or args.runs < 1:
         parser.error("Use at least 100 requests, 1 connection and 1 run.")
