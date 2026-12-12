@@ -102,7 +102,12 @@ The brief allowed Flask or FastAPI, and SQLite or PostgreSQL. FastAPI validates 
 
 ## Quick start
 
-Pick one way to run it. Each serves the dashboard at **http://localhost:8000** and interactive API docs at **http://localhost:8000/docs**.
+Clone the repository, then pick one way to run it. Each serves the dashboard at **http://localhost:8000** and interactive API docs at **http://localhost:8000/docs**.
+
+```sh
+git clone https://github.com/Jyotier2006/linkroom-campaign-links.git
+cd linkroom-campaign-links
+```
 
 ### 🐍 Python 3.11+
 
