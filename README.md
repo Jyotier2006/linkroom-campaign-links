@@ -39,6 +39,7 @@ The 4-minute 23-second recording shows the dashboard and API, the quota countdow
 - [Run with Docker](#run-with-docker)
 - [Run on Kubernetes](#run-on-kubernetes)
 - [Configuration](#configuration)
+- [Troubleshooting](#troubleshooting)
 - [Testing and CI](#testing-and-ci)
 - [Project structure](#project-structure)
 - [Design decisions](#design-decisions)
@@ -535,6 +536,19 @@ To protect insights with a team key, run `kubectl -n linkroom create secret gene
 | `PUBLIC_BASE_URL` | `http://localhost:8000` | The origin used to build short links. It must be an `http(s)` origin with no path. It also defines which destinations count as Linkroom itself. |
 | `DATABASE_PATH` | `data/linkroom.sqlite3` (Python), `/data/linkroom.sqlite3` (containers) | The SQLite file. Its folder must be writable. |
 | `TEAM_API_KEY` | empty | When set, the stats endpoint requires a matching `X-Team-Key` header. The dashboard asks for it. Creation and redirects stay open. |
+
+## Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| `py -3.12` says that version isn't installed | Run `py -0` to list your versions and use any from 3.11 up, for example `py -3.13`. |
+| Port 8000 is already in use | Stop the other app, or start Linkroom on another port and set `PUBLIC_BASE_URL` to match. With Docker, change the first `8000` in `compose.yaml` and set `PUBLIC_BASE_URL` in `.env`. |
+| Scripts take about 2 seconds per request on Windows | Use `http://127.0.0.1:8000` instead of `localhost`. Windows tries IPv6 first, and the app listens on IPv4. |
+| `docker-credential-desktop` not found when building in Git Bash | Run the Docker commands from PowerShell or Command Prompt. |
+| Database errors while the project is in OneDrive or Dropbox | Sync clients can lock SQLite's files. Move the project to a local folder such as `C:\dev`, or set `DATABASE_PATH` outside the synced folder. |
+| `kind` isn't recognized | Install it with `winget install Kubernetes.kind`, or see the [kind docs](https://kind.sigs.k8s.io/). Docker Desktop already includes `kubectl`. |
+| The walkthrough asks you to wait | Your IP created five links in the last minute. Run it again after the number of seconds it prints. |
+| A Kubernetes pod stays `Pending` | Check its volume with `kubectl -n linkroom describe pvc linkroom-data`. The [deployment guide](docs/DEPLOYMENT.md) covers more. |
 
 ## Testing and CI
 
