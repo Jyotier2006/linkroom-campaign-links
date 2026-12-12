@@ -267,7 +267,7 @@ request at 61 s  →  429, Retry-After: 4     (the event at 5 s expires at 65 s)
 | Quota | Limit per client per rolling minute | What counts | Why |
 | --- | --- | --- | --- |
 | `creations` | **5** | Links actually created | The brief's rule. Stops bots filling the database. |
-| `attempts` | **30** | Every request that reaches the database, including rejected duplicates | Stops a bot from hammering the writer lock with `409`s or probing for taken names. |
+| `attempts` | **30** | Every request that reaches the database, including rejected duplicates | Stops a bot from probing for taken names with endless duplicates. Over the limit, a request is refused before any insert is tried, though it still takes a brief turn on the write lock. |
 
 The 429 body names the quota that blocked the request, so the dashboard can explain it:
 
@@ -561,11 +561,11 @@ To protect insights with a team key, run `kubectl -n linkroom create secret gene
 ## Testing and CI
 
 ```sh
-python -m unittest discover -v     # 26 API and integration tests on a real SQLite file
+python -m unittest discover -v     # 29 API and integration tests on a real SQLite file
 python scripts/demo.py             # live HTTP walkthrough on a temporary server
 ```
 
-The tests drive the real ASGI app through `httpx` with an injected clock. They cover the 60-second boundary down to the microsecond, `Retry-After` rounding, both quotas, IPv6 grouping, two clients racing for the last slot, rollback when a write fails, self-link rejection, case-insensitive codes, `HEAD` requests, international domains and persistence across app restarts.
+The tests drive the real ASGI app through `httpx` with an injected clock. They cover the 60-second boundary down to the microsecond, `Retry-After` rounding, both quotas, IPv6 grouping, two clients racing for the last slot, rollback when a write fails, self-link rejection, case-insensitive codes, `HEAD` requests, international domains, every spelling of `PUBLIC_BASE_URL` producing a short link that redirects, connection reuse, bounded waits for the write lock, and persistence across app restarts.
 
 **Browser tests (optional)** drive the dashboard in Chromium at desktop (1536×1024) and phone (390×844) sizes:
 
@@ -640,7 +640,7 @@ linkroom-campaign-links/
 │   ├── errors.py          # domain errors, mapped to HTTP codes in main.py
 │   └── static/            # dashboard: index.html, app.css, app.js, mark.svg
 ├── tests/
-│   ├── test_api.py        # 26 API and integration tests
+│   ├── test_api.py        # 29 API and integration tests
 │   └── browser_flow.py    # optional Playwright dashboard test
 ├── scripts/
 │   ├── demo.py            # repeatable live walkthrough and persistence receipts

@@ -5,7 +5,8 @@ indexed count rather than an estimate. Two quotas apply to each client:
 
 * CREATIONS: at most 5 links created per rolling minute. This is the brief's rule.
 * ATTEMPTS: at most 30 requests per rolling minute that reach the database, including
-  duplicates rejected with 409. Bots cannot hold the writer lock or probe for taken names.
+  duplicates rejected with 409. A bot cannot probe for taken names with endless duplicates;
+  over the limit, a request is refused before any insert is tried.
 """
 
 import ipaddress
