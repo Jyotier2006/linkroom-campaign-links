@@ -41,6 +41,7 @@ The 4-minute 23-second recording shows the dashboard and API, the quota countdow
 - [Configuration](#configuration)
 - [Troubleshooting](#troubleshooting)
 - [Testing and CI](#testing-and-ci)
+- [Benchmarks](#benchmarks)
 - [Project structure](#project-structure)
 - [Design decisions](#design-decisions)
 - [Limits and next steps](#limits-and-next-steps)
@@ -583,6 +584,45 @@ flowchart LR
     C["deployment job"] --> C1["docker compose up<br/>save a receipt"] --> C2["recreate the container<br/>verify the receipt"] --> C3["kind cluster<br/>apply manifests"] --> C4["restart the pod<br/>verify the receipt"]
 ```
 
+## Benchmarks
+
+Measured with [`scripts/benchmark.py`](scripts/benchmark.py) on a laptop with an Intel Core i7-12700H (14 cores), 16 GB of RAM and an NVMe SSD, running Windows 11, Python 3.12.6 and SQLite 3.45.3. The script starts one uvicorn worker on a fresh database, seeds a link with 100,000 visits, and sends 2,000 requests per case over 16 keep-alive connections from the same machine. Each figure is the median of 3 runs, and every response had the expected status.
+
+```sh
+python scripts/benchmark.py --runs 3
+```
+
+| Request | Throughput | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| `GET /r/{code}`, redirect and record the visit | 805&nbsp;req/s | 19.4&nbsp;ms | 23.8&nbsp;ms | 26.8&nbsp;ms |
+| `HEAD /r/{code}`, check without recording | 2,057&nbsp;req/s | 7.6&nbsp;ms | 10.3&nbsp;ms | 14.2&nbsp;ms |
+| Stats for a link with 2,200 visits | 843&nbsp;req/s | 18.5&nbsp;ms | 24.8&nbsp;ms | 29.5&nbsp;ms |
+| Stats for a link with 100,000 visits | 445&nbsp;req/s | 34.9&nbsp;ms | 42.0&nbsp;ms | 44.8&nbsp;ms |
+| `POST /api/links`, created from 200 client addresses | 507&nbsp;req/s | 30.6&nbsp;ms | 37.6&nbsp;ms | 45.2&nbsp;ms |
+| `POST /api/links` over the limit, rejected with `429` | 1,103&nbsp;req/s | 14.3&nbsp;ms | 16.5&nbsp;ms | 18.7&nbsp;ms |
+| `GET /r/{code}` while 2,000 creations are rejected at the same time | 443&nbsp;req/s | 17.6&nbsp;ms | 21.5&nbsp;ms | 24.2&nbsp;ms |
+| `GET /health/live`, no database: the framework's own ceiling | 2,579&nbsp;req/s | 5.6&nbsp;ms | 8.2&nbsp;ms | 18.8&nbsp;ms |
+
+- **Every redirect is a durable write.** The visit is committed and flushed to disk before the `302` goes out, so writes top out near 800 a second here, while reads reach about 2,000, close to the framework's own ceiling.
+- **The limit is cheap to enforce.** Rejecting an over-quota request costs two small indexed reads and no write. While a bot's 2,000 creations were being rejected, visits kept flowing at 443 a second with a p99 of 24 ms.
+- **Stats grow with a link's visits.** At 100,000 visits a stats request takes 35 ms at the median, as the [cost table](#cost-per-request) predicts. A stored counter would make it constant.
+- **Latency is mostly queueing.** Sixteen connections send at once, so a request spends most of its time waiting for its turn.
+
+`python scripts/benchmark.py --base-url http://127.0.0.1:8000` measures an app that is already running, such as the Docker container. It skips the seeded and many-address cases, because it can't add data directly or choose client addresses there.
+
+### What the first benchmark run fixed
+
+The first measurements found two problems. Opening a SQLite connection takes about 10 ms on Windows, and every request opened a new one. Writers that arrived together also waited in SQLite's busy handler, whose growing sleeps pushed a few past the 5-second limit. Pooling connections and letting writers take turns on a lock fixed both, and every commit is still flushed to disk:
+
+| Request | Before | After |
+| --- | --- | --- |
+| Redirects | 108&nbsp;req/s, p99 1,408.1&nbsp;ms, 2 failed with `503` | **805&nbsp;req/s, p99 26.8&nbsp;ms**, none failed |
+| Creations | 111&nbsp;req/s, p99 1,984.8&nbsp;ms, 1 failed with `503` | **507&nbsp;req/s, p99 45.2&nbsp;ms**, none failed |
+| Redirects during a flood of rejected creations | 81&nbsp;req/s, p99 1,244.1&nbsp;ms | **443&nbsp;req/s, p99 24.2&nbsp;ms** |
+| `HEAD` checks | 1,200&nbsp;req/s, p99 85.8&nbsp;ms | **2,057&nbsp;req/s, p99 14.2&nbsp;ms** |
+
+The `503` counts are across all three runs: 2 of 6,000 redirects and 1 of 3,000 creations.
+
 ## Project structure
 
 ```text
@@ -599,7 +639,9 @@ linkroom-campaign-links/
 ├── tests/
 │   ├── test_api.py        # 26 API and integration tests
 │   └── browser_flow.py    # optional Playwright dashboard test
-├── scripts/demo.py        # repeatable live walkthrough and persistence receipts
+├── scripts/
+│   ├── demo.py            # repeatable live walkthrough and persistence receipts
+│   └── benchmark.py       # throughput and latency benchmark
 ├── deploy/k8s/            # Namespace, Deployment, Service, PVC, Kustomization
 ├── docs/                  # architecture deep dive, deployment guide, screenshot
 ├── .github/workflows/     # CI: tests, browser, Docker and kind
@@ -618,6 +660,7 @@ linkroom-campaign-links/
 | **`302` with `no-store`** | Every visit reaches the server and is counted. A `301` would be cached by browsers. |
 | **The `/r/` prefix** | Short codes can never collide with app routes such as `/docs` or `/api`. |
 | **Case-insensitive codes** | People retype links by hand. `Winter-Sale` and `winter-sale` mean the same link. |
+| **Connection pool and writer turns** | Opening a SQLite connection takes about 10 ms on Windows. Reusing connections, and queueing writers on a lock instead of in SQLite's busy handler, made redirects 7 times faster and stopped `503`s under load (see [Benchmarks](#benchmarks)). |
 | **Injected clock and code generator** | Tests can jump to exactly 59.999999 s without sleeping, and force collisions on purpose. |
 | **Constant-time key comparison** | `hmac.compare_digest` keeps response timing from revealing how much of a guessed team key was correct. |
 | **Ignore forwarded headers** | `X-Forwarded-For` can be set by anyone. Behind a trusted proxy, configure uvicorn's `--forwarded-allow-ips` instead. |

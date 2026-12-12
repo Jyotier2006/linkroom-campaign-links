@@ -114,7 +114,7 @@ def table(runs):
                   for key in ("rate", "p50", "p95", "p99")}
         statuses = sum((Counter(r["statuses"]) for r in results), Counter())
         codes = ", ".join(f"{count:,} × {code}" for code, count in sorted(statuses.items()))
-        ms = {key: f"{median[key] * 1000:.1f} ms" for key in ("p50", "p95", "p99")}
+        ms = {key: f"{median[key] * 1000:,.1f} ms" for key in ("p50", "p95", "p99")}
         rows.append(f"| {results[0]['name']} | {results[0]['count']:,} | "
                     f"{median['rate']:,.0f} req/s | {ms['p50']} | {ms['p95']} | {ms['p99']} "
                     f"| {codes} |")
